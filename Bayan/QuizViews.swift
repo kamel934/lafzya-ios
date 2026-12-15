@@ -102,7 +102,7 @@ struct QuizView: View {
                     HStack {
                         Label(durationText,systemImage:"timer")
                         Spacer()
-                        Label("\(config.lines) lignes",systemImage:"text.alignleft")
+                        Label(config.lineTitle,systemImage:"text.alignleft")
                         Spacer()
                         Image(systemName:"slider.horizontal.3")
                     }.font(.subheadline.bold()).padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
@@ -153,45 +153,13 @@ struct QuizView: View {
         }
     }
 
-    private var durationText:String {
-        switch config.duration {
-        case .rounds: return "\(config.count) questions"
-        case .time: return "\(config.minutes) min"
-        case .unlimited: return "Libre"
-        }
-    }
+    private var durationText:String { config.durationTitle }
 
     private var preferences: some View {
-        NavigationStack {
-            Form {
-                Section("Durée de la séance") {
-                    Picker("Durée",selection:$config.duration) {
-                        ForEach(QuizDuration.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-                    if config.duration == .rounds {
-                        Stepper("\(config.count) questions",value:$config.count,in:1...100)
-                    } else if config.duration == .time {
-                        Stepper("\(config.minutes) minutes",value:$config.minutes,in:1...90)
-                    }
-                    if config.duration != .unlimited {
-                        HStack {
-                            ForEach([5,10,15,20],id:\.self) { n in
-                                Button("\(n)") { if config.duration == .time { config.minutes = n } else { config.count = n } }
-                                    .buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                }
-                Section("Longueur du passage") {
-                    Stepper("\(config.lines) lignes",value:$config.lines,in:1...15)
-                    Slider(value:Binding(get:{ Double(config.lines) },set:{ config.lines = Int($0) }),in:1...15,step:1)
-                    Toggle("Finir le dernier verset",isOn:$config.wholeVerse)
-                }
-                Section { Toggle("Séance temporaire",isOn:$config.temporary) } footer: {
-                    Text("Le bilan reste visible à la fin. La séance ne modifie ni tes acquis, ni tes statistiques, ni ton historique d’erreurs.")
-                }
-            }.navigationTitle("Paramètres du test").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("OK") { stored = (try? JSONEncoder().encode(config)) ?? Data(); customizing = false } }
+        QuizPreferences(draft:config,palette:palette) { next in
+            config = next
+            stored = (try? JSONEncoder().encode(next)) ?? Data()
+            customizing = false
         }
     }
 
@@ -409,5 +377,109 @@ struct QuizView: View {
                 }
             }
         }
+    }
+}
+
+
+private struct QuizPreferences: View {
+    @State var draft: QuizConfig
+    let palette: Palette
+    let commit: (QuizConfig) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing:0) {
+            HStack {
+                Text("Réglages du test").font(.system(.title,design:.serif).bold())
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName:"xmark").font(.subheadline.bold())
+                        .frame(width:44,height:44).background(palette.panel,in:Circle())
+                }.accessibilityLabel("Annuler")
+            }.padding(.horizontal,18).padding(.vertical,10)
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    StudyBanner(title:draft.durationTitle,detail:"\(draft.lineTitle) par passage · \(draft.temporary ? "Sans historique" : "Avec historique")",symbol:"target")
+                    duration
+                    length
+                    Toggle(isOn:$draft.temporary) {
+                        VStack(alignment:.leading,spacing:5) {
+                            Label("Séance temporaire",systemImage:"hourglass").font(.headline)
+                            Text("Garde le bilan à l’écran sans modifier tes acquis, tes statistiques ou tes erreurs.")
+                                .font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal:false,vertical:true)
+                        }
+                    }.padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
+                }.padding(.horizontal,18).padding(.bottom,8)
+            }.scrollBounceBehavior(.basedOnSize)
+            StudyCommit(title:"Appliquer les réglages") { commit(draft) }
+        }
+        .background(palette.paper.ignoresSafeArea()).foregroundStyle(palette.accent).tint(palette.berry)
+    }
+
+    private var duration: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("Durée de la séance").font(.headline)
+            HStack(spacing:4) {
+                ForEach(QuizDuration.allCases,id:\.self) { item in
+                    let selected = item == draft.duration
+                    Button { draft.duration = item } label: {
+                        VStack(spacing:5) {
+                            Image(systemName:item == .rounds ? "square.stack" : item == .time ? "timer" : "infinity")
+                                .font(.system(size:18,weight:.medium))
+                            Text(item.rawValue).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth:.infinity,minHeight:56)
+                        .foregroundStyle(selected ? .white : palette.muted)
+                        .background(selected ? Palette.mulberry : palette.paper,in:RoundedRectangle(cornerRadius:13))
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            if draft.duration == .unlimited {
+                Text("Tu décides quand terminer. Le bilan apparaît à l’arrêt du test.")
+                    .font(.subheadline).foregroundStyle(palette.muted)
+            } else {
+                let timed = draft.duration == .time
+                let value = timed ? $draft.minutes : $draft.count
+                StudyAmount(value:value,bounds:1...(timed ? 90 : 100),
+                            unit:timed ? (draft.minutes == 1 ? "minute" : "minutes") : (draft.count == 1 ? "question" : "questions"),palette:palette)
+                HStack(spacing:8) {
+                    ForEach([5,10,15,20],id:\.self) { n in
+                        Button { value.wrappedValue = n } label: {
+                            Text(timed ? "\(n) min" : "\(n)").font(.subheadline.bold())
+                                .frame(maxWidth:.infinity,minHeight:34)
+                                .foregroundStyle(value.wrappedValue == n ? palette.berry : palette.muted)
+                                .background(value.wrappedValue == n ? palette.selection : palette.paper,in:Capsule())
+                                .frame(minHeight:42).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(value.wrappedValue == n ? .isSelected : [])
+                    }
+                }
+            }
+        }.padding(15).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
+    }
+
+    private var length: some View {
+        VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Text("Longueur du passage").font(.headline)
+                Spacer()
+                Text(draft.lineTitle).font(.subheadline.bold()).monospacedDigit().foregroundStyle(palette.berry)
+            }
+            Slider(value:Binding(get:{ Double(draft.lines) },set:{ draft.lines = Int($0.rounded()) }),in:1...15,step:1)
+                .accessibilityLabel("Lignes par passage").accessibilityValue(draft.lineTitle)
+            HStack {
+                ForEach([2,5,10,15],id:\.self) { n in
+                    Button { draft.lines = n } label: {
+                        Text(n == 2 ? "Court" : n == 5 ? "Moyen" : n == 10 ? "Long" : "15 lignes")
+                            .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                            .foregroundStyle(n == draft.lines ? palette.berry : palette.muted)
+                            .frame(maxWidth:.infinity,minHeight:34)
+                            .background(n == draft.lines ? palette.selection : palette.paper,in:Capsule())
+                            .frame(minHeight:42).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityValue("\(n) lignes")
+                }
+            }
+            Divider()
+            Toggle("Finir le dernier verset",isOn:$draft.wholeVerse).font(.subheadline.weight(.medium))
+        }.padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
     }
 }

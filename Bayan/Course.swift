@@ -208,3 +208,21 @@ extension Reader {
         return "\(corpus.chapters[p.chapter-1].name) \(p.verse)\(last)\(extra)"
     }
 }
+
+extension Curriculum.Unit {
+    var presets: [Int] { self == .lines ? [3,8,15] : [1,3,5] }
+    func label(_ n:Int) -> String {
+        if self == .lines { return n == 1 ? "ligne" : "lignes" }
+        return n == 1 ? "verset" : "versets"
+    }
+}
+
+extension Curriculum {
+    var cycleUnit:String {
+        switch period {
+        case .months: return "mois"
+        case .weeks: return interval == 1 ? "semaine" : "semaines"
+        case .days: return interval == 1 ? "jour" : "jours"
+        }
+    }
+}

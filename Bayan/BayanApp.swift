@@ -48,43 +48,35 @@ struct Welcome: View {
     private var denied: Bool { permission == .denied }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 10) {
             HStack {
                 LafzyaSignature(light: false)
                 Spacer()
-                Button("Passer") { finish(false) }.frame(minHeight: 44)
+                if step > 0 { Button("Passer") { finish(false) }.frame(minHeight: 44) }
             }
             ScrollView {
                 VStack(spacing: 20) {
-                    ZStack {
-                        Circle().fill(Palette.sunrise).frame(width: 132, height: 132)
-                        Image(systemName: step == 0 ? "book.pages" : step == 1 ? "hand.tap" : allowed ? "checkmark" : "mic.fill")
-                            .font(.system(size: 50, weight: .medium))
-                    }.padding(.top, step == 0 ? 8 : 36).accessibilityHidden(true)
-                    Text(step == 0 ? "Bienvenue sur Lafzya" : step == 1 ? "Lis à ton rythme" : allowed ? "Le micro est prêt" : "Récite où tu veux")
-                        .font(.system(.largeTitle, design: .serif).bold())
-                        .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                    if step != 0 {
+                        ZStack {
+                            Circle().fill(Palette.sunrise).frame(width: 118, height: 118)
+                            Image(systemName: step == 1 ? "hand.tap" : allowed ? "checkmark" : "mic.fill")
+                                .font(.system(size: 46, weight: .medium))
+                        }.padding(.top, 22).accessibilityHidden(true)
+                    }
                     if step == 0 {
-                        Text("Lis le Coran en arabe, découvre le sens de chaque mot et révise de mémoire.")
-                            .multilineTextAlignment(.center)
-                        VStack(alignment:.leading,spacing:16) {
-                            Text("Ton Moushaf").font(.headline)
-                            Picker("Édition",selection:Binding(get:{ reader.edition },set:{ reader.setEdition($0) })) {
-                                ForEach(Edition.allCases,id:\.self) { Text("\($0.rawValue)H").tag($0) }
-                            }.pickerStyle(.segmented)
-                            Toggle("Tajwid en couleurs",isOn:$reader.tajwid)
-                                .tint(Palette(night:false).berry)
-                            ArabicLabel(word:reader.word,size:38,palette:Palette(night:false),tajwid:reader.tajwid)
-                                .frame(height:60).frame(maxWidth:.infinity)
-                        }.padding(18).background(Palette.apricot.opacity(0.13),in:RoundedRectangle(cornerRadius:22))
-                        Text("Tu pourras modifier ces choix dans Réglages.").font(.footnote)
-                    } else if step == 1 {
+                        editionChoices
+                    } else {
+                        Text(step == 1 ? "Lis à ton rythme" : allowed ? "Le micro est prêt" : "Récite où tu veux")
+                            .font(.system(.largeTitle, design: .serif).bold())
+                            .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                    }
+                    if step == 1 {
                         tip("hand.tap", "Maintiens un mot pour lire le verset en français et ouvrir le tafsir.")
                         tip("mic.fill", "Maintiens le bouton en bas à droite pour écouter, réciter ou passer un test.")
                         tip("book", "Glisse la page vers la droite pour avancer. Ramène-la pour rester ici.")
                         tip("arrow.up.left.and.arrow.down.right", "Touche la page pour passer en plein écran ou retrouver les commandes.")
                         tip("eye.slash", "Masque le texte pour réviser. Dévoile un mot ou un verset si tu hésites.")
-                    } else {
+                    } else if step == 2 {
                         Text("Lafzya utilise le micro pour retrouver ton passage et surligner les mots pendant ta récitation. L’audio reste sur cet iPhone.")
                             .multilineTextAlignment(.center)
                         if denied {
@@ -127,7 +119,7 @@ struct Welcome: View {
                 if step == 1 { step = 0 } else { finish(false) }
             }.frame(minHeight: 44)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 18)
         .padding(.top, 12)
         .background(Color.white.ignoresSafeArea())
         .foregroundStyle(Palette.mulberry).tint(Palette.mulberry)
@@ -137,11 +129,101 @@ struct Welcome: View {
         }
     }
 
+    private var editionChoices: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("Quel Moushaf préfères-tu ?")
+                .font(.system(size:29,weight:.bold,design:.serif))
+                .accessibilityAddTraits(.isHeader)
+            Text("Compare les trois éditions de Médine sur le même passage. Toutes suivent la lecture de Hafs.")
+                .font(.subheadline).foregroundStyle(Palette(night:false).muted)
+                .fixedSize(horizontal:false,vertical:true).padding(.bottom,5)
+            ForEach(Edition.allCases,id:\.self) { edition in
+                editionRow(edition)
+            }
+            Toggle(isOn:$reader.tajwid) {
+                Label("Tajwid en couleurs",systemImage:"paintpalette.fill").font(.headline)
+            }.tint(Palette(night:false).berry).padding(.horizontal,14).frame(minHeight:58)
+                .background(Palette(night:false).panel,in:RoundedRectangle(cornerRadius:16))
+            Text("Tu peux changer d’édition dans les réglages.")
+                .font(.footnote).foregroundStyle(Palette(night:false).muted)
+        }
+    }
+
+    private func editionRow(_ edition:Edition) -> some View {
+        let on = reader.edition == edition
+        let color = Palette(night:false).berry
+        return Button {
+            if !on { reader.setEdition(edition) }
+        } label: {
+            HStack(spacing:10) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Médine").font(.caption.weight(.medium))
+                    Text("\(String(edition.rawValue))H").font(.system(size:20,weight:.bold,design:.serif))
+                    if edition == .madani1441 {
+                        Text("Par défaut").font(.caption2.weight(.semibold)).foregroundStyle(color)
+                    }
+                }.fixedSize(horizontal:true,vertical:false)
+                EditionSample(directory:reader.corpus.mushaf.pdf.deletingLastPathComponent(),edition:edition,tajwid:reader.tajwid)
+                    .aspectRatio(442/185.0,contentMode:.fit)
+                    .clipShape(RoundedRectangle(cornerRadius:9))
+                    .accessibilityHidden(true)
+                Image(systemName:on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(on ? color : Palette.mulberry.opacity(0.30))
+            }
+            .padding(12).frame(maxWidth:.infinity,minHeight:90)
+            .background(on ? Palette(night:false).selection : Palette(night:false).panel,in:RoundedRectangle(cornerRadius:18))
+            .overlay(RoundedRectangle(cornerRadius:18).stroke(on ? color : .clear,lineWidth:1.6))
+        }.buttonStyle(.plain)
+        .accessibilityLabel(edition.title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     private func tip(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol).frame(width: 24).foregroundStyle(Palette(night: false).berry)
                 .accessibilityHidden(true)
             Text(text).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// Même fenêtre de la page 603 pour les trois éditions. Seuls les PDF sont ouverts,
+// sans charger trois fois les cartes de positions du lecteur.
+private struct EditionSample: UIViewRepresentable {
+    let directory: URL
+    let edition: Edition
+    let tajwid: Bool
+
+    func makeUIView(context:Context) -> SamplePaper { SamplePaper() }
+    func updateUIView(_ view:SamplePaper,context:Context) {
+        let separate = edition == .madani1405 && tajwid
+        let url = directory.appendingPathComponent(separate ? "Tajwid1405.pdf" : "Moushaf\(edition.rawValue).pdf")
+        let page = 603 + (tajwid && !separate ? 604 : 0)
+        view.show(url,page)
+    }
+
+    final class SamplePaper: UIView {
+        private var document: CGPDFDocument?
+        private var file: URL?
+        private var sheet = 0
+
+        func show(_ url:URL,_ number:Int) {
+            guard url != file || number != sheet else { return }
+            if url != file { document = CGPDFDocument(url as CFURL); file = url }
+            sheet = number
+            contentMode = .redraw
+            backgroundColor = .white
+            setNeedsDisplay()
+        }
+
+        override func draw(_ rect:CGRect) {
+            guard let page = document?.page(at:sheet), let ctx = UIGraphicsGetCurrentContext() else { return }
+            let scale = min(bounds.width/442,bounds.height/185)
+            ctx.saveGState()
+            ctx.translateBy(x:bounds.midX-225*scale,y:bounds.midY+(740-115)*scale)
+            ctx.scaleBy(x:scale,y:-scale)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+        }
     }
 }

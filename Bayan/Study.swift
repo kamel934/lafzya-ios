@@ -141,6 +141,24 @@ enum Reveal { case meaning, word, verse }
     var sessionErrors: [ReviewItem] { Array(attempt.errors.values) }
     var completedHidden: Set<Int> { attempt.maskedComplete }
 
+    // Estimation en pages de l’édition affichée. Une position répétée ne compte
+    // qu’une fois et une correction rétractée retrouve sa place dans le calcul.
+    func sessionPages(in atlas: Mushaf) -> Double {
+        let errors = attempt.errors.values
+        let skipped = Set(errors.filter { $0.kind == .skipped }.map { $0.position.key })
+        let omitted = Set(errors.filter { $0.kind == .omitted }.map(\.position))
+        var counts: [Int:Int] = [:]
+        for p in attempt.spoken where p.verse > 0 && !omitted.contains(p) {
+            if skipped.contains(p.key) && !attempt.completed.contains(p.key) { continue }
+            if let n = atlas.page(of:p) { counts[n-1, default:0] += 1 }
+        }
+        return counts.reduce(0.0) { $0 + Double($1.value) / Double(max(1,atlas.verseWordCounts[$1.key])) }
+    }
+
+    var visibleSessionErrors: Int? {
+        inSession && !exam && feedback != .silent && checks ? attempt.errors.count : nil
+    }
+
     func errorMarks(show: Bool) -> ErrorMarks {
         guard show, !exam else { return ErrorMarks() }
         var marks = ErrorMarks()

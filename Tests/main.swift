@@ -791,6 +791,24 @@ do {
             let last = q.words.last!
             return last.index == asr.verse(last.verse).words.count - 1
         })
+        let opening = try corpus.read(1)
+        let page = corpus.mushaf.pages[0].map(\.position).filter { $0.verse > 0 }
+        let firstWord = page.first!
+        study.begin(at:firstWord,temporary:true)
+        precondition(study.sessionPages(in:corpus.mushaf) == 0 && study.visibleSessionErrors == 0)
+        for p in page + page { study.follow(p,spanStart:nil,in:opening) }
+        precondition(study.sessionPages(in:corpus.mushaf) == 1)
+        study.check(id:"miss",state:"confirmed",at:firstWord,kind:.omitted)
+        precondition(study.visibleSessionErrors == 1 && study.sessionPages(in:corpus.mushaf) < 1)
+        study.check(id:"miss",state:"resolved",at:firstWord,kind:.omitted)
+        precondition(study.visibleSessionErrors == 0 && study.sessionPages(in:corpus.mushaf) == 1)
+        study.begin(at:firstWord,exam:true,temporary:true)
+        precondition(study.visibleSessionErrors == nil && study.sessionPages(in:corpus.mushaf) == 0)
+        study.finishSession()
+        precondition(study.visibleSessionErrors == nil)
+        precondition(Curriculum.Unit.verses.presets.first == 1 && Curriculum.Unit.lines.label(1) == "ligne")
+        precondition(config.lineTitle == "1 ligne")
+        print("OK — pages distinctes, omissions, nouvelle séance et confidentialité du test.")
         print("OK — test temporaire, fin de verset et classement des cartes.")
         print("OK — cycle, ordre, erreurs persistantes, manches, FSRS 7 et annulation.")
     }

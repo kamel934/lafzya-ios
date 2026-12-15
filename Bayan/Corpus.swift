@@ -263,6 +263,7 @@ struct Mushaf {
     let tajwidPDF: URL
     let pages: [[WordRegion]]
     private let lookup: [Position: Int]
+    let verseWordCounts: [Int]
 
     func sheetNumber(page: Int, tajwid: Bool, night: Bool) -> Int {
         let base = Self.sheet(page: page, tajwid: tajwid, night: night)
@@ -287,6 +288,7 @@ struct Mushaf {
               pages.count == 604, pages.allSatisfy({ !$0.isEmpty }), numbers.count == 77880
         else { throw CocoaError(.fileReadCorruptFile) }
         self.pages = pages
+        verseWordCounts = pages.map { row in row.reduce(0) { $0 + ($1.position.verse > 0 ? 1 : 0) } }
         lookup = numbers
     }
 

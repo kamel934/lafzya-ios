@@ -36,17 +36,23 @@ capture() {
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+capture Suivi -PageTest -Suivi
+capture ReglagesTest -PageTest -Quiz -Parametres
+capture Acquis -PageTest -Programme -Question1
+capture Objectif -PageTest -Programme -Question2
+capture Rythme -PageTest -Programme -Question3
+capture Jours -PageTest -Programme -Question4
+capture Programme -PageTest -Programme -Exemple
+if [[ "${CAPTURES_COMPLETES:-0}" == "1" ]]; then
 capture Menu -PageTest -Accueil -Exemple
 capture Fixe -PageTest -Fixe
 capture Modes -PageTest -Modes
 capture Plein -PageTest -Fixe -Plein
 capture Traduction -PageTest
-capture Suivi -PageTest -Suivi
 capture Masque -PageTest -Masque
-capture Programme -PageTest -Programme
 capture Cartes -PageTest -Cartes
 capture Test -PageTest -Quiz
 capture Journal -PageTest -Journal
-capture ReglagesTest -PageTest -Quiz -Parametres
 capture Manche -PageTest -Quiz -Manche
 capture Reponse -PageTest -Cartes -Carte
+fi

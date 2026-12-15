@@ -22,7 +22,10 @@ struct ReaderDock: View {
 
     var body: some View {
         VStack(spacing:0) {
-            if !translating && (voice.state.status == nil || reader.study.masked) {
+            if voice.active && reader.study.masked && !reader.study.exam {
+                counters(horizontal:true).frame(height:32).padding(.horizontal,18)
+                    .background(palette.paper)
+            } else if !translating && (voice.state.status == nil || reader.study.masked) {
                 HStack(spacing:12) {
                     Image(systemName:"book.pages").foregroundStyle(palette.berry)
                     Text(reader.position.verse == 0 ? reader.reading.chapter.name : "Verset \(reader.position.verse) sur \(reader.reading.chapter.count)")
@@ -52,6 +55,9 @@ struct ReaderDock: View {
                 if speaker.active { playback }
                 else if translating && !voice.active { navigation }
                 else {
+                    if voice.active && !reader.study.masked && !reader.study.exam {
+                        counters(horizontal:false).frame(maxWidth:112)
+                    }
                     if reader.study.masked {
                         HintBar(reader:reader,status:voice.state.status)
                     } else {
@@ -89,6 +95,28 @@ struct ReaderDock: View {
         #if DEBUG && targetEnvironment(simulator)
         .onAppear { choices = ProcessInfo.processInfo.arguments.contains("-Modes") }
         #endif
+    }
+
+    private func counters(horizontal:Bool) -> some View {
+        let amount = reader.study.sessionPages(in:reader.corpus.mushaf)
+        let pages = amount > 0 && amount < 0.01 ? "< 0,01" : (floor(amount*100+0.000001)/100).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier:"fr_FR")))
+        let count = reader.study.visibleSessionErrors
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing:16)) : AnyLayout(VStackLayout(alignment:.leading,spacing:3))
+        return layout {
+            Label("\(pages) \(amount >= 2 ? "pages" : "page")",systemImage:"book.pages")
+                .accessibilityLabel("Environ \(pages) pages récitées dans cette séance")
+            if let count {
+                Label("\(count) \(count > 1 ? "erreurs" : "erreur")",systemImage:"exclamationmark.circle")
+                    .foregroundStyle(count > 0 ? (horizontal ? palette.berry : Palette.apricot) : (horizontal ? palette.accent : .white))
+            }
+            if horizontal {
+                Spacer(minLength:0)
+                Text(voice.startedAt,style:.timer).fixedSize()
+            }
+        }
+        .font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit()
+        .foregroundStyle(horizontal ? palette.accent : .white)
+        .lineLimit(1).minimumScaleFactor(0.75)
     }
 
     private func tool(_ title:String,icon:String,active:Bool) -> some View {

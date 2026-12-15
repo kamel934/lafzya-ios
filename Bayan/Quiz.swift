@@ -44,6 +44,15 @@ struct QuizConfig: Codable {
     var first = 1, last = 1, chapter = 1
     var selection = QuizSource.chapters.rawValue
 
+    var lineTitle:String { lines == 1 ? "1 ligne" : "\(lines) lignes" }
+    var durationTitle:String {
+        switch duration {
+        case .rounds: return count == 1 ? "1 question" : "\(count) questions"
+        case .time: return "\(minutes) min"
+        case .unlimited: return "Durée libre"
+        }
+    }
+
     func questions(_ source: QuizSource, reader: Reader) -> [Question] {
         let known = reader.study.memorized
         let weak = Set(reader.study.unresolved.map { $0.position.key })
