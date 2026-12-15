@@ -218,9 +218,8 @@ import AVFAudio
             else { beginPending() }
         }) { panel in
             PanelView(reader: reader, panel: panel)
-                .presentationDragIndicator(.visible)
+                .lafzyaSheet(palette)
                 .presentationDetents(panel == .tafsir ? [.medium, .large] : [.large])
-                .presentationBackground(palette.paper)
         }
         .alert("Sourate indisponible", isPresented: $reader.failed) {
             Button("Fermer", role: .cancel) {}

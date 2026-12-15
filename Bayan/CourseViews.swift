@@ -16,8 +16,7 @@ struct DayLesson: View {
                     if !course.lesson.isEmpty && !course.revision.isEmpty { Divider() }
                     activity("Réviser",keys:course.revision)
                 }
-            }.frame(maxWidth:.infinity).padding(14)
-                .background(Palette(night:reader.night).panel,in:RoundedRectangle(cornerRadius:18))
+            }.frame(maxWidth:.infinity).padding(14).lafzyaCard(Palette(night:reader.night))
         }
     }
 
@@ -40,7 +39,8 @@ struct DayLesson: View {
                     }.navigationTitle(title)
                 } label: {
                     HStack {
-                        Text(title).font(.headline)
+                        Image(systemName:title == "Apprendre" ? "book" : "arrow.triangle.2.circlepath").foregroundStyle(Palette(night:reader.night).berry)
+                        Text(title).font(.subheadline.bold())
                         Spacer()
                         Text(reader.description(of:keys)).font(.subheadline)
                         Image(systemName:"chevron.right").font(.caption.bold())
@@ -69,7 +69,7 @@ struct CourseView: View {
                 CourseWizard(reader:reader) { edit = false }
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Annuler") { edit = false } } }
-            }
+            }.lafzyaSheet(Palette(night:reader.night))
         }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
@@ -81,7 +81,7 @@ struct CourseView: View {
     private var dashboard: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                Text("Mon programme").font(.system(.largeTitle,design:.serif).bold())
+                Text("Mon programme").font(.system(.title,design:.serif).bold())
                 if let plan = course.settings {
                     let done = reader.study.memorized.intersection(course.keys).count
                     VStack(alignment:.leading,spacing:13) {
@@ -91,26 +91,26 @@ struct CourseView: View {
                         ProgressView(value:Double(done),total:Double(max(1,course.keys.count))).tint(Palette.apricot)
                         Text("\(done) / \(course.keys.count) versets acquis").font(.caption.bold())
                     }.padding(20).foregroundStyle(Color.white)
-                        .background(Palette.mulberry,in:RoundedRectangle(cornerRadius:22))
+                        .background(Evening())
                     DayLesson(reader:reader)
-                    Text("Cycle de révision").font(.system(.title3,design:.serif).bold())
-                    VStack(alignment:.leading,spacing:8) {
+                    VStack(alignment:.leading,spacing:12) {
+                        Label("Cycle de révision",systemImage:"calendar").font(.headline)
+                        Divider()
                         Text("Tous mes acquis en \(plan.interval) \(plan.cycleUnit)")
                         Text(Curriculum.weekdaysOrder.filter(plan.weekdays.contains).map { Curriculum.names[$0-1] }.joined(separator:" · "))
                             .foregroundStyle(.secondary).font(.subheadline)
                         if let end = course.cycleEnd {
                             Text("Nouveau cycle le \(end.formatted(date:.abbreviated,time:.omitted))").font(.footnote)
                         }
-                    }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(17).lafzyaCard(Palette(night:reader.night))
                 }
                 Button { edit = true } label: {
-                    Text("Modifier mon programme")
+                    Label("Modifier mon programme",systemImage:"pencil")
                         .font(.headline).frame(maxWidth:.infinity,minHeight:52)
                         .foregroundStyle(Color.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:16))
                 }
-            }.padding(20)
-        }
-
+            }.padding(.horizontal,18).padding(.bottom,20)
+        }.foregroundStyle(Palette(night:reader.night).accent)
     }
 }
 
@@ -177,9 +177,9 @@ private struct CourseWizard: View {
                         Image(systemName:"arrow.left").frame(width:44,height:44).background(palette.panel,in:Circle())
                     }.accessibilityLabel("Question précédente")
                 }
-                Text("Mon programme").font(.headline)
+                Text("MON PROGRAMME").font(.caption.bold()).tracking(1.6).foregroundStyle(palette.berry)
                 Spacer()
-                Text("\(step+1) / 4").monospacedDigit().font(.subheadline.bold()).foregroundStyle(palette.berry)
+                Text("Étape \(step+1) sur 4").monospacedDigit().font(.subheadline.bold()).foregroundStyle(palette.berry)
                     .accessibilityLabel("Question \(step + 1) sur 4")
             }.frame(minHeight:44).padding(.horizontal,18)
             HStack(spacing:6) {
@@ -210,7 +210,7 @@ private struct CourseWizard: View {
                 finish()
             }
         }
-        .background(palette.paper).foregroundStyle(palette.accent).tint(palette.berry)
+        .background(palette.canvas).foregroundStyle(palette.accent).tint(palette.berry)
         .animation(reduced ? nil : .easeInOut(duration:0.16),value:step)
     }
 
@@ -220,7 +220,7 @@ private struct CourseWizard: View {
             Text(known.count == 1 ? "1 verset connu" : "\(known.count) versets connus").font(.headline)
             Spacer()
             Text("sur 6 236").font(.caption).foregroundStyle(palette.muted)
-        }.padding(16).background(palette.selection,in:RoundedRectangle(cornerRadius:16))
+        }.padding(16).lafzyaCard(palette)
         HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(palette.muted)
             TextField("Rechercher une sourate",text:$query).autocorrectionDisabled()
@@ -228,14 +228,15 @@ private struct CourseWizard: View {
                 Button { query = "" } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(palette.muted) }
                     .accessibilityLabel("Effacer la recherche")
             }
-        }.padding(.horizontal,14).frame(minHeight:48).background(palette.panel,in:RoundedRectangle(cornerRadius:14))
+        }.padding(.horizontal,14).frame(minHeight:48).background(palette.muted.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
         let chapters = reader.corpus.chapters.reversed().filter { query.isEmpty || $0.matches(query) }
         if chapters.isEmpty { Text("Aucune sourate trouvée.").foregroundStyle(palette.muted) }
-        LazyVStack(spacing:8) {
+        LazyVStack(spacing:0) {
             ForEach(chapters) { ch in
                 knownRow(ch)
+                if chapters.last?.id != ch.id { Divider().padding(.leading,52) }
             }
-        }
+        }.lafzyaCard(palette)
     }
 
     private func knownRow(_ ch: Chapter) -> some View {
@@ -267,7 +268,7 @@ private struct CourseWizard: View {
                 }.frame(minHeight:52).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }.padding(.leading,4).padding(.trailing,14)
-            .background(count == 0 ? palette.panel : palette.selection,in:RoundedRectangle(cornerRadius:15))
+            .background(count == 0 ? Color.clear : palette.selection.opacity(0.55),in:RoundedRectangle(cornerRadius:15))
     }
 
     private func scopeIcon(_ item:Curriculum.Scope) -> String {
@@ -294,7 +295,7 @@ private struct CourseWizard: View {
                         }.foregroundStyle(selected ? Palette.apricot : palette.berry)
                         Text(item.rawValue).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
                     }.padding(14).foregroundStyle(selected ? .white : palette.accent)
-                        .background(selected ? Palette.mulberry : palette.panel,in:RoundedRectangle(cornerRadius:16))
+                        .background { if selected { Evening() } else { Color.clear.lafzyaCard(palette,radius:22) } }
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -350,9 +351,9 @@ private struct CourseWizard: View {
             }.buttonStyle(.plain)
         }
         VStack(alignment:.leading,spacing:10) {
-            Text("Ajuster la quantité").font(.subheadline.bold())
+            Text("Quantité personnalisée").font(.subheadline.bold())
             StudyAmount(value:$plan.amount,bounds:1...60,unit:plan.unit.label(plan.amount),palette:palette)
-        }.padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
+        }.padding(16).lafzyaCard(palette)
     }
 
     @ViewBuilder private var rhythm: some View {
@@ -364,7 +365,7 @@ private struct CourseWizard: View {
                 } label: {
                     Text(String(Curriculum.names[d-1].prefix(3))).font(.subheadline.bold())
                         .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(on ? .white : palette.muted)
-                        .background(on ? Palette.mulberry : palette.panel,in:RoundedRectangle(cornerRadius:13))
+                        .background(on ? Palette.mulberry : palette.card,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).stroke(palette.rule))
                 }.buttonStyle(.plain).accessibilityLabel(Curriculum.names[d-1]).accessibilityAddTraits(on ? .isSelected : [])
             }
             Button { plan.weekdays = Set(1...7) } label: {
@@ -378,7 +379,7 @@ private struct CourseWizard: View {
                 ForEach(Curriculum.Period.allCases,id:\.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
             StudyAmount(value:$plan.interval,bounds:1...30,unit:plan.cycleUnit,palette:palette)
-        }.padding(15).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
+        }.padding(15).lafzyaCard(palette)
         if plan.weekdays.isEmpty {
             Text("Choisis au moins un jour.").foregroundStyle(palette.berry)
         } else {

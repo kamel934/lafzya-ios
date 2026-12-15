@@ -31,8 +31,8 @@ struct HomeView: View {
                     .foregroundStyle(tab == i ? palette.berry : palette.muted)
                     .accessibilityAddTraits(tab == i ? .isSelected : [])
                 }
-            }.padding(.horizontal,6)
-        }.background(palette.paper)
+            }.padding(.horizontal,6).background(palette.card.ignoresSafeArea(edges:.bottom))
+        }.background(palette.canvas)
         .onAppear { reader.refreshCourse() }
     }
 
@@ -74,7 +74,7 @@ struct HomeView: View {
                     Button { tab = 2 } label: {
                         Label("Créer mon programme",systemImage:"calendar.badge.plus")
                             .font(.headline).frame(maxWidth:.infinity,minHeight:56)
-                            .background(palette.panel,in:RoundedRectangle(cornerRadius:16))
+                            .lafzyaCard(palette)
                     }
                 }
                 Text("Cette semaine").font(.system(.title3,design:.serif).bold())
@@ -91,7 +91,7 @@ struct HomeView: View {
                             }.frame(maxWidth:.infinity)
                         }
                         Image(systemName:"chevron.right").font(.caption)
-                    }.padding(15).background(palette.panel,in:RoundedRectangle(cornerRadius:16))
+                    }.padding(15).lafzyaCard(palette)
                 }
                 if reader.recent.count > 1 {
                     Text("Lus récemment").font(.system(.title3,design:.serif).bold())

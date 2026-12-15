@@ -72,7 +72,7 @@ struct WordCardsHome: View {
                     content(at:context.date)
                 }
                 } else { library }
-            }.padding(18)
+            }.padding(.horizontal,18).padding(.bottom,18)
         }
         .onAppear {
             if !started { chapter = reader.position.chapter }
@@ -97,7 +97,7 @@ struct WordCardsHome: View {
                 counter(words.session.filter { words.phase($0) == .learning }.count,"En cours",Color.white)
                 counter(words.due.count,"À revoir",Palette.apricot)
             }.padding(.vertical,20).foregroundStyle(Color.white)
-                .background(Palette.mulberry,in:RoundedRectangle(cornerRadius:20))
+                .background(Evening())
             Text("Mes paquets").font(.system(.title2,design:.serif).bold())
             if !all.isEmpty { pack("Séance du jour","bolt.fill",keys:all) }
             if !planned.isEmpty { pack("Mon programme","calendar",keys:planned) }
@@ -133,13 +133,13 @@ struct WordCardsHome: View {
                 open(title,positions:reader.vocabulary(for:keys,limit:Int.max))
             } label: {
                 HStack(spacing:12) {
-                    Image(systemName:symbol).foregroundStyle(palette.berry).frame(width:32)
+                    Image(systemName:symbol).foregroundStyle(palette.berry).frame(width:38,height:38).background(palette.selection,in:Circle())
                     VStack(alignment:.leading,spacing:5) {
                         Text(title).font(.headline)
                         Text("\(keys.count) versets").font(.caption).foregroundStyle(palette.muted)
                     }
                     Spacer()
-                    Image(systemName:"play.circle.fill").font(.title2)
+                    Image(systemName:"play.fill").font(.subheadline).foregroundStyle(palette.berry).padding(.trailing,6)
                 }.contentShape(Rectangle()).frame(minHeight:52)
             }
             Divider().frame(height:30)
@@ -149,7 +149,7 @@ struct WordCardsHome: View {
                 browser = true
             } label: { Image(systemName:"list.bullet").frame(width:44,height:44) }
                 .accessibilityLabel("Explorer les cartes de \(title)")
-        }.buttonStyle(.plain).padding(10).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
+        }.buttonStyle(.plain).padding(12).lafzyaCard(palette).foregroundStyle(palette.accent)
     }
 
     private var cardBrowser:some View {
@@ -178,8 +178,9 @@ struct WordCardsHome: View {
                     }
                 }
             }.navigationTitle(deckTitle).navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Fermer") { browser = false } }
-        }
+                .scrollContentBackground(.hidden).background(palette.canvas)
+                .toolbar { Button { browser = false } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
+        }.lafzyaSheet(palette)
     }
 
     private func open(_ title:String,positions:[Position]) {

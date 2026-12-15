@@ -43,15 +43,16 @@ capture Objectif -PageTest -Programme -Question2
 capture Rythme -PageTest -Programme -Question3
 capture Jours -PageTest -Programme -Question4
 capture Programme -PageTest -Programme -Exemple
+capture Ecoute -PageTest -Fixe -Ecoute
+capture Test -PageTest -Quiz
+capture Cartes -PageTest -Cartes
+capture Menu -PageTest -Accueil
 if [[ "${CAPTURES_COMPLETES:-0}" == "1" ]]; then
-capture Menu -PageTest -Accueil -Exemple
 capture Fixe -PageTest -Fixe
 capture Modes -PageTest -Modes
 capture Plein -PageTest -Fixe -Plein
 capture Traduction -PageTest
 capture Masque -PageTest -Masque
-capture Cartes -PageTest -Cartes
-capture Test -PageTest -Quiz
 capture Journal -PageTest -Journal
 capture Manche -PageTest -Quiz -Manche
 capture Reponse -PageTest -Cartes -Carte

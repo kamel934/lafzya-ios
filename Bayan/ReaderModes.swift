@@ -13,6 +13,10 @@ struct ReaderDock: View {
     let translating: Bool
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
     @State private var settings = false
+    @State private var draftReciter = ""
+    @State private var draftFirst = 1
+    @State private var draftLast = 1
+    @State private var draftLoops = 1
     @State private var first = 1
     @State private var last = 1
     @State private var loops = 1
@@ -93,7 +97,16 @@ struct ReaderDock: View {
         }
         .sheet(isPresented:$settings) { audioSettings }
         #if DEBUG && targetEnvironment(simulator)
-        .onAppear { choices = ProcessInfo.processInfo.arguments.contains("-Modes") }
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            choices = args.contains("-Modes")
+            if args.contains("-Ecoute") {
+                draftFirst = 1
+                draftLast = reader.reading.chapter.count
+                draftReciter = reciter
+                settings = true
+            }
+        }
         #endif
     }
 
@@ -211,7 +224,10 @@ struct ReaderDock: View {
         Group {
             icon("slider.horizontal.3","Récitateur et passage") {
                 if !speaker.paused { speaker.toggle() }
-                first = speaker.current
+                draftFirst = max(1,speaker.current)
+                draftLast = max(draftFirst,last)
+                draftLoops = loops
+                draftReciter = reciter
                 settings = true
             }.disabled(speaker.loading)
             Spacer(minLength:0)
@@ -227,21 +243,49 @@ struct ReaderDock: View {
     }
 
     private var audioSettings: some View {
-        NavigationStack {
-            Form {
-                Picker("Récitateur",selection:$reciter) {
-                    Text("Ali Al-Houdhaïfi").tag("ali-hudhaifi")
-                    Text("Mahmoud Al-Husary").tag("mahmoud-husary")
-                }
-                Section(reader.reading.chapter.name) {
-                    Stepper("Du verset \(first)",value:$first,in:1...reader.reading.chapter.count)
-                        .onChange(of:first) { _,n in last = max(n,last) }
-                    Stepper("Au verset \(last)",value:$last,in:first...max(first,reader.reading.chapter.count))
-                    Stepper("Lectures · \(loops)",value:$loops,in:1...20)
-                }
-                Button("Écouter") { settings = false; play(first,last,loops) }
-            }.navigationTitle("Écouter").navigationBarTitleDisplayMode(.inline)
-        }.presentationDetents([.medium,.large])
+        VStack(spacing:0) {
+            SheetTitle(title:"Écouter",palette:palette) { settings = false }
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    StudyBanner(title:reader.reading.chapter.name,
+                                detail:draftFirst == draftLast ? "Verset \(draftFirst)" : "Versets \(draftFirst) à \(draftLast)",symbol:"headphones")
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("Récitateur").font(.system(.title3,design:.serif).bold())
+                        reciterRow("Ali Al-Houdhaïfi","ali-hudhaifi")
+                        Divider()
+                        reciterRow("Mahmoud Al-Husary","mahmoud-husary")
+                    }.padding(16).lafzyaCard(palette)
+                    VStack(spacing:11) {
+                        Stepper("Du verset \(draftFirst)",value:$draftFirst,in:1...reader.reading.chapter.count)
+                            .onChange(of:draftFirst) { _,n in draftLast = max(n,draftLast) }
+                        Divider()
+                        Stepper("Au verset \(draftLast)",value:$draftLast,in:draftFirst...max(draftFirst,reader.reading.chapter.count))
+                        Divider()
+                        Stepper(draftLoops == 1 ? "1 lecture" : "\(draftLoops) lectures",value:$draftLoops,in:1...20)
+                    }.padding(16).lafzyaCard(palette)
+                }.padding(.horizontal,18).padding(.bottom,12)
+            }
+            StudyCommit(title:"Écouter le passage") {
+                first = draftFirst
+                last = max(first,draftLast)
+                loops = draftLoops
+                reciter = draftReciter
+                settings = false
+                play(first,last,loops)
+            }
+        }.foregroundStyle(palette.accent).presentationDetents([.height(620),.large]).lafzyaSheet(palette)
+    }
+
+    private func reciterRow(_ name:String,_ id:String) -> some View {
+        Button { draftReciter = id } label: {
+            HStack {
+                Image(systemName:"waveform").foregroundStyle(palette.berry)
+                Text(name).font(.body.weight(draftReciter == id ? .semibold : .regular))
+                Spacer()
+                Image(systemName:draftReciter == id ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(draftReciter == id ? palette.berry : palette.muted.opacity(0.35))
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(draftReciter == id ? .isSelected : [])
     }
 }
 

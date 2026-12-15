@@ -99,29 +99,25 @@ struct QuizView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 Button { customizing = true } label: {
-                    HStack {
-                        Label(durationText,systemImage:"timer")
-                        Spacer()
-                        Label(config.lineTitle,systemImage:"text.alignleft")
-                        Spacer()
-                        Image(systemName:"slider.horizontal.3")
-                    }.font(.subheadline.bold()).padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
-                }
-                if config.temporary { Label("Séance temporaire",systemImage:"hourglass").font(.footnote) }
-                Text("Mes suggestions").font(.system(.title2,design:.serif).bold())
-                ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:12) {
-                        suggestion(.warm,"Mes versets familiers")
-                        suggestion(.weak,"Mes erreurs à corriger")
-                        suggestion(.random,"Tous mes acquis")
-                    }
-                }
-                Text("Choisir un passage").font(.system(.title3,design:.serif).bold())
+                    StudyBanner(title:durationText,detail:"\(config.lineTitle) par passage · \(config.temporary ? "Sans historique" : "Avec historique")",symbol:"slider.horizontal.3")
+                }.buttonStyle(.plain).accessibilityHint("Ouvrir les réglages du test")
+                Text("Quel défi aujourd’hui ?").font(.system(.title2,design:.serif).bold())
+                VStack(spacing:0) {
+                    suggestion(.warm,"Versets familiers")
+                    Divider().padding(.leading,72)
+                    suggestion(.weak,"Passages à corriger")
+                    Divider().padding(.leading,72)
+                    suggestion(.random,"Mes \(reader.study.memorized.count) versets connus")
+                }.lafzyaCard(palette)
+                Text("Choisir un passage").font(.system(.title3,design:.serif).bold()).padding(.top,4)
                 if !reader.course.keys.isEmpty {
-                    Button { launch(.goal) } label: { Label("Mon programme",systemImage:"calendar").frame(minHeight:44) }
-                }
-                Button { launch(.random) } label: {
-                    Label("Ma mémorisation · \(reader.study.memorized.count) versets",systemImage:"brain.head.profile").frame(minHeight:44)
+                    Button { launch(.goal) } label: {
+                        HStack {
+                            Label("Mon programme",systemImage:"calendar")
+                            Spacer()
+                            Image(systemName:"play.fill").font(.caption)
+                        }.padding(.horizontal,16).frame(minHeight:56).lafzyaCard(palette)
+                    }
                 }
                 ForEach(savedRanges.keys.sorted(),id:\.self) { name in
                     HStack {
@@ -140,17 +136,17 @@ struct QuizView: View {
                         } label: { Image(systemName:"trash").frame(width:44,height:44) }.accessibilityLabel("Supprimer la plage")
                     }
                 }
-                DisclosureGroup("Sourates, pages ou versets",isExpanded:$setupOpen) { custom }
-                    .padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:16))
+                DisclosureGroup(isExpanded:$setupOpen) { custom } label: { Label("Passage personnalisé",systemImage:"text.book.closed") }
+                    .padding(16).lafzyaCard(palette)
                 if !scores.isEmpty {
                     DisclosureGroup("Derniers tests") {
                         ForEach(scores.indices,id:\.self) { i in Text(scores[i]).font(.subheadline).padding(.vertical,4) }
                     }
                 }
-                Text("Le début du passage apparaît. Récite la suite sans indice. Tu verras tes erreurs au bilan. Si la sélection offre moins de départs, le test sera plus court.")
+                Text("Récite la suite du passage sans indice. Tes erreurs apparaîtront au bilan. La durée dépend du nombre de passages disponibles.")
                     .font(.footnote).foregroundStyle(palette.muted)
-            }.padding(18)
-        }
+            }.padding(.horizontal,18).padding(.vertical,12)
+        }.foregroundStyle(palette.accent)
     }
 
     private var durationText:String { config.durationTitle }
@@ -160,21 +156,24 @@ struct QuizView: View {
             config = next
             stored = (try? JSONEncoder().encode(next)) ?? Data()
             customizing = false
-        }
+        }.lafzyaSheet(palette)
     }
 
     private func suggestion(_ source:QuizSource,_ subtitle:String) -> some View {
-        let color = UIColor(rgb:source == .weak ? 0xA43950 : source == .warm ? 0x955130 : 0x574671)
+        let color = Color(uiColor:UIColor(rgb:source == .weak ? 0xA72D52 : source == .warm ? 0x99501F : 0x634785))
         return Button { launch(source) } label: {
-            VStack(alignment:.leading,spacing:10) {
-                Image(systemName:source.symbol).font(.title2).foregroundStyle(Palette.apricot)
-                Text(source.rawValue).font(.system(.title3,design:.serif).bold())
-                Text(subtitle).font(.subheadline)
-                Label("Commencer",systemImage:"play.circle.fill")
-                    .font(.subheadline.bold()).padding(10).background(Color.white.opacity(0.15),in:Capsule())
-            }.padding(18).frame(width:224,alignment:.leading).foregroundStyle(Color.white)
-                .background(LinearGradient(colors:[Color(uiColor:color),Palette.mulberry],startPoint:.topTrailing,endPoint:.bottomLeading),in:RoundedRectangle(cornerRadius:22))
-        }
+            HStack(spacing:14) {
+                Image(systemName:source.symbol).font(.system(size:19,weight:.medium))
+                    .foregroundStyle(palette.night ? Palette.apricot : color)
+                    .frame(width:42,height:42).background(color.opacity(0.1),in:Circle())
+                VStack(alignment:.leading,spacing:4) {
+                    Text(source.rawValue).font(.headline).foregroundStyle(palette.accent)
+                    Text(subtitle).font(.subheadline).foregroundStyle(palette.muted)
+                }
+                Spacer(minLength:0)
+                Image(systemName:"play.fill").font(.system(size:13)).foregroundStyle(palette.berry)
+            }.padding(.horizontal,16).padding(.vertical,14).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Commencer le test")
     }
 
     private var custom: some View {
@@ -389,36 +388,29 @@ private struct QuizPreferences: View {
 
     var body: some View {
         VStack(spacing:0) {
-            HStack {
-                Text("Réglages du test").font(.system(.title,design:.serif).bold())
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName:"xmark").font(.subheadline.bold())
-                        .frame(width:44,height:44).background(palette.panel,in:Circle())
-                }.accessibilityLabel("Annuler")
-            }.padding(.horizontal,18).padding(.vertical,10)
+            SheetTitle(title:"Réglages du test",palette:palette) { dismiss() }
             ScrollView {
-                VStack(alignment:.leading,spacing:16) {
+                VStack(alignment:.leading,spacing:13) {
                     StudyBanner(title:draft.durationTitle,detail:"\(draft.lineTitle) par passage · \(draft.temporary ? "Sans historique" : "Avec historique")",symbol:"target")
                     duration
                     length
                     Toggle(isOn:$draft.temporary) {
                         VStack(alignment:.leading,spacing:5) {
                             Label("Séance temporaire",systemImage:"hourglass").font(.headline)
-                            Text("Garde le bilan à l’écran sans modifier tes acquis, tes statistiques ou tes erreurs.")
+                            Text("Le bilan reste visible jusqu’à la fermeture. Rien n’est enregistré.")
                                 .font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal:false,vertical:true)
                         }
-                    }.padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
+                    }.padding(16).lafzyaCard(palette)
                 }.padding(.horizontal,18).padding(.bottom,8)
             }.scrollBounceBehavior(.basedOnSize)
             StudyCommit(title:"Appliquer les réglages") { commit(draft) }
         }
-        .background(palette.paper.ignoresSafeArea()).foregroundStyle(palette.accent).tint(palette.berry)
+        .background(palette.canvas.ignoresSafeArea()).foregroundStyle(palette.accent).tint(palette.berry)
     }
 
     private var duration: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("Durée de la séance").font(.headline)
+        VStack(alignment:.leading,spacing:8) {
+            Text("Durée de la séance").font(.system(.title3,design:.serif).bold())
             HStack(spacing:4) {
                 ForEach(QuizDuration.allCases,id:\.self) { item in
                     let selected = item == draft.duration
@@ -430,7 +422,7 @@ private struct QuizPreferences: View {
                         }
                         .frame(maxWidth:.infinity,minHeight:56)
                         .foregroundStyle(selected ? .white : palette.muted)
-                        .background(selected ? Palette.mulberry : palette.paper,in:RoundedRectangle(cornerRadius:13))
+                        .background(selected ? Palette.mulberry : palette.muted.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -448,19 +440,19 @@ private struct QuizPreferences: View {
                             Text(timed ? "\(n) min" : "\(n)").font(.subheadline.bold())
                                 .frame(maxWidth:.infinity,minHeight:34)
                                 .foregroundStyle(value.wrappedValue == n ? palette.berry : palette.muted)
-                                .background(value.wrappedValue == n ? palette.selection : palette.paper,in:Capsule())
+                                .background(value.wrappedValue == n ? palette.selection : palette.muted.opacity(0.06),in:Capsule())
                                 .frame(minHeight:42).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(value.wrappedValue == n ? .isSelected : [])
                     }
                 }
             }
-        }.padding(15).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
+        }.padding(15).lafzyaCard(palette)
     }
 
     private var length: some View {
-        VStack(alignment:.leading,spacing:9) {
+        VStack(alignment:.leading,spacing:5) {
             HStack {
-                Text("Longueur du passage").font(.headline)
+                Text("Longueur du passage").font(.system(.title3,design:.serif).bold())
                 Spacer()
                 Text(draft.lineTitle).font(.subheadline.bold()).monospacedDigit().foregroundStyle(palette.berry)
             }
@@ -473,13 +465,13 @@ private struct QuizPreferences: View {
                             .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundStyle(n == draft.lines ? palette.berry : palette.muted)
                             .frame(maxWidth:.infinity,minHeight:34)
-                            .background(n == draft.lines ? palette.selection : palette.paper,in:Capsule())
+                            .background(n == draft.lines ? palette.selection : palette.muted.opacity(0.06),in:Capsule())
                             .frame(minHeight:42).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityValue("\(n) lignes")
                 }
             }
             Divider()
             Toggle("Finir le dernier verset",isOn:$draft.wholeVerse).font(.subheadline.weight(.medium))
-        }.padding(16).background(palette.panel,in:RoundedRectangle(cornerRadius:20))
+        }.padding(16).lafzyaCard(palette)
     }
 }

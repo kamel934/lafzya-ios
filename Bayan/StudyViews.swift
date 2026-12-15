@@ -168,8 +168,9 @@ struct KnownChapters: View {
                 }
                 .navigationTitle(chapter.name)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Fermer") { selected = nil } }
-            }
+                .toolbar { Button { selected = nil } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
+                .scrollContentBackground(.hidden).background(palette.canvas)
+            }.lafzyaSheet(palette)
             .tint(palette.accent)
         }
     }

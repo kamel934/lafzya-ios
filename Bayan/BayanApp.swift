@@ -58,9 +58,10 @@ struct Welcome: View {
                 VStack(spacing: 20) {
                     if step != 0 {
                         ZStack {
-                            Circle().fill(Palette.sunrise).frame(width: 118, height: 118)
+                            Rosette().stroke(Palette(night:false).berry.opacity(0.35),lineWidth:0.9).frame(width:122,height:122)
+                            Circle().fill(Palette.mulberry).frame(width:78,height:78)
                             Image(systemName: step == 1 ? "hand.tap" : allowed ? "checkmark" : "mic.fill")
-                                .font(.system(size: 46, weight: .medium))
+                                .font(.system(size:30,weight:.medium)).foregroundStyle(Palette.apricot)
                         }.padding(.top, 22).accessibilityHidden(true)
                     }
                     if step == 0 {
@@ -113,7 +114,7 @@ struct Welcome: View {
             } label: {
                 Text(step < 2 ? "Continuer" : allowed ? "Essayer la récitation" : denied ? "Ouvrir les réglages" : "Autoriser le micro")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 54)
-                    .foregroundStyle(.white).background(Palette.mulberry, in: Capsule())
+                    .foregroundStyle(.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:17,style:.continuous))
             }.disabled(requesting)
             Button(step == 2 ? "Lire sans démarrer le micro" : step == 1 ? "Retour" : "Aller à la lecture") {
                 if step == 1 { step = 0 } else { finish(false) }
@@ -121,7 +122,8 @@ struct Welcome: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 12)
-        .background(Color.white.ignoresSafeArea())
+        .background(Palette(night:false).canvas.ignoresSafeArea())
+        .environment(\.colorScheme,.light)
         .foregroundStyle(Palette.mulberry).tint(Palette.mulberry)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: step)
         .onChange(of: phase) { _, next in
@@ -131,10 +133,10 @@ struct Welcome: View {
 
     private var editionChoices: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("Quel Moushaf préfères-tu ?")
+            Text("Choisis ton Moushaf")
                 .font(.system(size:29,weight:.bold,design:.serif))
                 .accessibilityAddTraits(.isHeader)
-            Text("Compare les trois éditions de Médine sur le même passage. Toutes suivent la lecture de Hafs.")
+            Text("Compare le même passage dans trois éditions de Médine, en lecture de Hafs.")
                 .font(.subheadline).foregroundStyle(Palette(night:false).muted)
                 .fixedSize(horizontal:false,vertical:true).padding(.bottom,5)
             ForEach(Edition.allCases,id:\.self) { edition in
@@ -143,8 +145,8 @@ struct Welcome: View {
             Toggle(isOn:$reader.tajwid) {
                 Label("Tajwid en couleurs",systemImage:"paintpalette.fill").font(.headline)
             }.tint(Palette(night:false).berry).padding(.horizontal,14).frame(minHeight:58)
-                .background(Palette(night:false).panel,in:RoundedRectangle(cornerRadius:16))
-            Text("Tu peux changer d’édition dans les réglages.")
+                .lafzyaCard(Palette(night:false))
+            Text("Tu pourras modifier ces choix dans les réglages.")
                 .font(.footnote).foregroundStyle(Palette(night:false).muted)
         }
     }
@@ -157,12 +159,12 @@ struct Welcome: View {
         } label: {
             HStack(spacing:10) {
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Médine").font(.caption.weight(.medium))
+                    Text("MÉDINE").font(.system(size:10,weight:.semibold)).tracking(1.0).foregroundStyle(Palette(night:false).muted)
                     Text("\(String(edition.rawValue))H").font(.system(size:20,weight:.bold,design:.serif))
                     if edition == .madani1441 {
                         Text("Par défaut").font(.caption2.weight(.semibold)).foregroundStyle(color)
                     }
-                }.fixedSize(horizontal:true,vertical:false)
+                }.frame(width:72,alignment:.leading)
                 EditionSample(directory:reader.corpus.mushaf.pdf.deletingLastPathComponent(),edition:edition,tajwid:reader.tajwid)
                     .aspectRatio(442/185.0,contentMode:.fit)
                     .clipShape(RoundedRectangle(cornerRadius:9))
@@ -171,8 +173,7 @@ struct Welcome: View {
                     .font(.title3).foregroundStyle(on ? color : Palette.mulberry.opacity(0.30))
             }
             .padding(12).frame(maxWidth:.infinity,minHeight:90)
-            .background(on ? Palette(night:false).selection : Palette(night:false).panel,in:RoundedRectangle(cornerRadius:18))
-            .overlay(RoundedRectangle(cornerRadius:18).stroke(on ? color : .clear,lineWidth:1.6))
+            .lafzyaCard(Palette(night:false),selected:on)
         }.buttonStyle(.plain)
         .accessibilityLabel(edition.title)
         .accessibilityAddTraits(on ? .isSelected : [])

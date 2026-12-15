@@ -100,6 +100,84 @@ struct TurnedCorner: Shape {
 
 
 // Éléments partagés par le programme et la préparation d’un test.
+extension Palette {
+    var canvas: Color { Color(uiColor:UIColor(rgb:night ? 0x1B101C : 0xFCF9F6)) }
+    var card: Color { night ? panel : paper }
+    var rule: Color { muted.opacity(0.13) }
+}
+
+extension View {
+    func lafzyaCard(_ palette:Palette, selected:Bool = false, radius:CGFloat = 19) -> some View {
+        let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
+        return background {
+            shape.fill(palette.card)
+                .shadow(color:Palette.mulberry.opacity(palette.night ? 0 : 0.045),radius:9,y:4)
+                .overlay(shape.strokeBorder(selected ? palette.berry : palette.rule,lineWidth:selected ? 1.5 : 0.7))
+        }
+    }
+
+    func lafzyaSheet(_ palette:Palette) -> some View {
+        presentationCornerRadius(31)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(palette.canvas)
+            .preferredColorScheme(palette.night ? .dark : .light)
+            .tint(palette.berry)
+    }
+}
+
+// Le même motif vectoriel sert de filigrane sur les bandeaux et les médaillons.
+struct Rosette: Shape {
+    func path(in rect:CGRect) -> Path {
+        let r = min(rect.width,rect.height)/2
+        func point(_ angle:Double,_ scale:CGFloat) -> CGPoint {
+            CGPoint(x:rect.midX + CGFloat(cos(angle))*r*scale, y:rect.midY + CGFloat(sin(angle))*r*scale)
+        }
+        var p = Path()
+        for i in 0..<12 {
+            let a = Double(i)*Double.pi/6
+            p.move(to:point(a,0.29))
+            p.addCurve(to:point(a,1),control1:point(a-0.64,0.56),control2:point(a-0.12,0.8))
+            p.addCurve(to:point(a,0.29),control1:point(a+0.12,0.8),control2:point(a+0.64,0.56))
+            p.closeSubpath()
+            p.move(to:point(a,0.95))
+            p.addLine(to:point(a+Double.pi/12,0.76))
+            p.addLine(to:point(a+Double.pi/6,0.95))
+        }
+        return p
+    }
+}
+
+struct Evening: View {
+    var tint = Color(uiColor:UIColor(rgb:0x772E48))
+    var body: some View {
+        LinearGradient(colors:[Palette.mulberry,tint],startPoint:.bottomLeading,endPoint:.topTrailing)
+            .overlay(alignment:.trailing) {
+                Rosette().stroke(Palette.apricot.opacity(0.21),lineWidth:0.75)
+                    .frame(width:186,height:186).offset(x:62,y:-18)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius:23,style:.continuous))
+    }
+}
+
+struct SheetTitle: View {
+    let title:String
+    let palette:Palette
+    let close:()->Void
+    var body: some View {
+        HStack {
+            Text(title).font(.system(.title,design:.serif).bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength:4)
+            Button(action:close) {
+                Image(systemName:"xmark").font(.system(size:14,weight:.semibold))
+                    .frame(width:34,height:34).background(palette.muted.opacity(0.09),in:Circle())
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Fermer sans appliquer")
+        }.padding(.leading,20).padding(.trailing,14).padding(.top,19).padding(.bottom,12)
+            .foregroundStyle(palette.accent)
+    }
+}
+
 struct StudyBanner: View {
     let title: String
     let detail: String
@@ -111,21 +189,15 @@ struct StudyBanner: View {
                 Text(detail).font(.subheadline).foregroundStyle(Color.white.opacity(0.87))
             }.fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
-            Image(systemName:symbol).font(.system(size:26,weight:.medium))
+            Image(systemName:symbol).font(.system(size:22,weight:.medium))
                 .foregroundStyle(Palette.apricot)
-                .frame(width:58,height:58)
-                .background {
-                    ForEach(0..<6,id:\.self) { i in
-                        RoundedRectangle(cornerRadius:13)
-                            .stroke(Palette.apricot.opacity(0.35),lineWidth:0.8)
-                            .rotationEffect(.degrees(Double(i)*15))
-                    }
-                }.accessibilityHidden(true)
+                .frame(width:48,height:48)
+                .background(Palette.mulberry.opacity(0.66),in:Circle())
+                .overlay(Circle().strokeBorder(Palette.apricot.opacity(0.38),lineWidth:0.8))
+                .accessibilityHidden(true)
         }
-        .padding(.leading,18).padding(.trailing,24).padding(.vertical,20)
-        .foregroundStyle(Color.white)
-        .background(LinearGradient(colors:[Palette.mulberry,Color(uiColor:UIColor(rgb:0x732446))],
-                                   startPoint:.bottomLeading,endPoint:.topTrailing),in:RoundedRectangle(cornerRadius:22))
+        .padding(.horizontal,20).padding(.vertical,17)
+        .foregroundStyle(Color.white).background(Evening())
     }
 }
 
@@ -141,11 +213,11 @@ struct StudyCommit: View {
             }
             .frame(maxWidth:.infinity,minHeight:52)
             .foregroundStyle(.white)
-            .background(Palette.mulberry,in:Capsule())
-            .overlay(Capsule().stroke(Palette.apricot.opacity(0.3)))
+            .background(LinearGradient(colors:[Palette.mulberry,Color(uiColor:UIColor(rgb:0x60203D))],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:17,style:.continuous))
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
         .padding(.horizontal,18).padding(.vertical,10)
+        .overlay(alignment:.top) { Divider().opacity(0.45) }
     }
 }
 
@@ -173,7 +245,7 @@ struct StudyAmount: View {
             if enabled { value += amount }
         } label: {
             Image(systemName:amount > 0 ? "plus" : "minus").font(.headline)
-                .frame(width:44,height:44).background(palette.paper,in:Circle())
+                .frame(width:38,height:38).background(palette.muted.opacity(0.08),in:Circle()).frame(width:44,height:44).contentShape(Rectangle())
                 .foregroundStyle(palette.accent)
         }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
             .accessibilityLabel(amount > 0 ? "Augmenter" : "Diminuer")
@@ -190,7 +262,7 @@ struct StudyOption: View {
         HStack(spacing:12) {
             Image(systemName:icon).font(.title3)
                 .frame(width:38,height:38).foregroundStyle(palette.berry)
-                .background(palette.paper,in:Circle()).accessibilityHidden(true)
+                .background(palette.selection,in:Circle()).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:3) {
                 Text(title).font(.headline).foregroundStyle(palette.accent)
                 if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(palette.muted) }
@@ -199,8 +271,7 @@ struct StudyOption: View {
             Image(systemName:chosen ? "checkmark.circle.fill" : "circle")
                 .font(.title3).foregroundStyle(chosen ? palette.berry : palette.muted.opacity(0.4))
         }
-        .padding(13).background(chosen ? palette.selection : palette.panel,in:RoundedRectangle(cornerRadius:17))
-        .overlay(RoundedRectangle(cornerRadius:17).stroke(chosen ? palette.berry : .clear,lineWidth:1.4))
+        .padding(15).lafzyaCard(palette,selected:chosen)
         .contentShape(Rectangle()).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

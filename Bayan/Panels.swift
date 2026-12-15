@@ -13,16 +13,19 @@ struct PanelView: View {
             .navigationDestination(for: Panel.self) { target in
                 screen(target)
                     .navigationBarTitleDisplayMode(.inline)
-                    .background(palette.paper)
+                    .background(palette.canvas)
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    if !reader.quiz.running { Button("Fermer") { reader.panel = nil } }
+                    if !reader.quiz.running {
+                        Button { reader.panel = nil } label: { Image(systemName:"xmark").font(.subheadline.weight(.semibold)) }
+                            .accessibilityLabel("Fermer")
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(panel == .options || panel == .report || panel == .history ? palette.panel : palette.paper)
+            .background(palette.canvas)
         }
         .tint(palette.accent)
     }
