@@ -113,7 +113,7 @@ struct WordCardsHome: View {
         let ch = reader.corpus.chapters[chapter-1]
         return VStack(alignment:.leading,spacing:13) {
             HStack(spacing:10) {
-                Text("Vocabulaire").font(.system(.title3,design:.serif).semibold())
+                Text("Vocabulaire").font(.system(.title3,design:.serif).weight(.semibold))
                 Spacer()
                 Button { options.toggle() } label: {
                     Image(systemName:"slider.horizontal.3").font(.subheadline.weight(.semibold))
@@ -303,7 +303,7 @@ struct WordCardsHome: View {
                     Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:43))
                         .lineLimit(1).minimumScaleFactor(0.65).padding(.top,7)
                     if shown {
-                        Text(word.french).font(.system(.title3,design:.serif).semibold()).foregroundStyle(palette.berry)
+                        Text(word.french).font(.system(.title3,design:.serif).weight(.semibold)).foregroundStyle(palette.berry)
                     } else {
                         Text("Quel est le sens de ce mot ?").font(.footnote).foregroundStyle(palette.muted)
                     }
