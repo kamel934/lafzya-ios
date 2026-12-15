@@ -71,7 +71,7 @@ Les fichiers sources sont mis en cache dans `.cache`. Les empreintes SHA-256 son
 
 ## Révisions et recherche
 
-[Swift FSRS 6.0.0](https://github.com/open-spaced-repetition/swift-fsrs/tree/74cb02977ba94dd505aa2a13149238b5f5d48a1b) est intégré localement sous [licence MIT](Vendor/FSRS/LICENSE). La cible de tests amont a été retirée du manifeste local. Bayān utilise les paramètres FSRS 6 et une rétention cible de 90 %. Les règles de notation et de regroupement sont propres à Bayān.
+[Swift FSRS 6.0.0](https://github.com/open-spaced-repetition/swift-fsrs/tree/74cb02977ba94dd505aa2a13149238b5f5d48a1b) est intégré localement sous [licence MIT](Vendor/FSRS/LICENSE). La cible de tests amont a été retirée du manifeste local. Les révisions de versets conservent les paramètres FSRS 6. Pour les cartes de vocabulaire, WordSchedule.swift reprend les équations de [fsrs-rs 7.0.0](https://github.com/open-spaced-repetition/fsrs-rs/tree/v7.0.0) sous [licence BSD-3-Clause](Vendor/FSRS7-LICENSE) avec une rétention cible de 90 %. Les règles de notation et de regroupement sont propres à Bayān.
 
 L’index de recherche est dérivé des 114 fichiers JSON de Bayān par `Outils/recherche.py`. Il conserve les traductions fournies et les marqueurs des gloses de travail. L’exemple de Nuh 71:11 reprend tel quel le français du corpus, y compris son accord à vérifier. Aucune base de données de l’IPA n’est embarquée.
 
