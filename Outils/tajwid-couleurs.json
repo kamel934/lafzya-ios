@@ -1,0 +1,34 @@
+{
+  "Ghunna": {
+    "clair": "#00A650",
+    "sombre": "#0CBF71"
+  },
+  "Tafkhim": {
+    "clair": "#006694",
+    "sombre": "#0088C7"
+  },
+  "Silent": {
+    "clair": "#B4B4B4",
+    "sombre": "#B4B4B4"
+  },
+  "Qalqalah": {
+    "clair": "#00ADEF",
+    "sombre": "#56CFFF"
+  },
+  "Madd2": {
+    "clair": "#C38A08",
+    "sombre": "#C38A08"
+  },
+  "Madd4": {
+    "clair": "#F47216",
+    "sombre": "#F47216"
+  },
+  "Madd5": {
+    "clair": "#EC008C",
+    "sombre": "#FF3FAE"
+  },
+  "Madd6": {
+    "clair": "#8C0000",
+    "sombre": "#BF0000"
+  }
+}

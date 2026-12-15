@@ -1,0 +1,12 @@
+/Bayan/Corpus/Moushaf1421.pdf
+/Bayan/Corpus/TafsirFR/
+/Bayan/Corpus/SaadiFR/
+*.ipa
+*.zip
+*.p12
+*.mobileprovision
+*.p8
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.DS_Store

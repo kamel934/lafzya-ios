@@ -1,0 +1,333 @@
+import Foundation
+import Observation
+import Tilawa
+import AudioToolbox
+
+@MainActor @Observable
+final class RecitationController {
+    private(set) var state: ListeningState = .off
+    #if DEBUG && targetEnvironment(simulator)
+    func simulateLock() { state = .following }
+    #endif
+    var errorMessage: String?
+    var active: Bool { state != .off }
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var engine: Tilawa?
+
+    @ObservationIgnored private var keepTail = false
+
+    private(set) var drill: Drill?
+    private(set) var paused = false
+    private(set) var deadline: Date?
+    private var order = PassageOrder()
+    private var arrived = false
+    private(set) var finishedRange = false
+    private(set) var startedAt = Date()
+    private var lastSound = Date.distantPast
+    private func signal(_ study: Study) {
+        guard study.checks, !study.exam, study.feedback != .silent, Date().timeIntervalSince(lastSound) > 0.8 else { return }
+        lastSound = Date()
+        AudioServicesPlaySystemSound(1053)
+    }
+    private var lastLocked: Position?
+    private var lastBook: Reading?
+    private var possible: ForkMatch?
+    private var clock = RecitationClock()
+    private var capture: LocalMicrophone?
+    @ObservationIgnored private var inactivity: Task<Void, Never>?
+    private(set) var interrupted: Position?
+    private var interruptedDrill: Drill?
+    private(set) var context = ""
+
+    func interrupt(_ reader: Reader) {
+        guard active && state != .stopping else { return }
+        let p = lastLocked ?? reader.position
+        interrupted = p
+        interruptedDrill = drill
+        let book = lastBook ?? reader.reading
+        if book.contains(p), !reader.study.exam && !reader.study.masked {
+            let end = book.distance(p)
+            context = (max(0,end-2)...end).map { i in
+                let q = book.position(at: i)
+                return book.verse(q.verse).words[q.index].arabic
+            }.joined(separator: " ")
+        } else { context = "" }
+        stop()
+    }
+
+    func dismissResume() { interrupted = nil; interruptedDrill = nil; context = "" }
+
+    func continueFromPause(_ reader: Reader) {
+        guard let p = interrupted, !active else { return }
+        var range = interruptedDrill
+        if let old = range, old.contains(p) {
+            range = Drill(first: p, last: old.last, exam: old.exam, hide: old.hide)
+        }
+        reader.select(p)
+        if reader.study.masked { reader.study.maskFromWord(p) }
+        start(.fromVerse, reader: reader, guided: range)
+    }
+
+    private func startClock(_ reader: Reader) {
+        inactivity?.cancel()
+        clock.heard(at: ProcessInfo.processInfo.systemUptime)
+        inactivity = Task { [weak self, weak reader] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard let self, let reader else { return }
+                if self.clock.expired(at: ProcessInfo.processInfo.systemUptime) {
+                    self.interrupt(reader)
+                    return
+                }
+            }
+        }
+    }
+
+    private func comparePassages(_ p: Position, reader: Reader) {
+        guard let last = lastLocked, last != p, let book = lastBook, book.contains(last) else { return }
+        if let match = possible {
+            if p.key == match.heard.key && (1...3).contains(p.index-match.heard.index) {
+                reader.learning.addMatch(match.expected, heard: match.heard)
+            }
+            possible = nil
+        }
+        let next = book.distance(last) + 1
+        guard next < book.wordCount else { return }
+        let expected = book.position(at: next)
+        guard expected != p else { return }
+        for other in reader.learning.alternatives(expected) where p.key == other.key && (0...3).contains(p.index-other.index) {
+            if p.index > other.index { reader.learning.addMatch(expected, heard: other) }
+            else { possible = ForkMatch(expected: expected, heard: other) }
+            return
+        }
+    }
+
+    @ObservationIgnored private var timeout: Task<Void, Never>?
+
+    func resume(_ study: Study) {
+        study.clearNotice()
+        paused = false
+    }
+
+    func start(_ mode: ListeningMode, reader: Reader, guided: Drill? = nil) {
+        guard worker == nil else { return }
+        let testing = reader.quiz.running
+        let temporary = testing && reader.quiz.temporary
+        reader.clearWordSelection()
+        dismissResume()
+        lastLocked = nil
+        lastBook = nil
+        possible = nil
+        let start = reader.position
+        drill = guided
+        order = PassageOrder()
+        startedAt = Date()
+        finishedRange = false
+        paused = false
+        arrived = false
+        var remaining = guided?.express == true ? Array(reader.reviewGroups(express: true).dropFirst()) : []
+        if (guided?.cue ?? 0) > 0 { remaining = reader.surpriseQueue }
+        reader.surpriseQueue = []
+        keepTail = false
+        reader.study.begin(at: start, exam: guided?.exam == true, temporary:temporary)
+        if let guided { reader.study.giveCue(guided, in: reader.reading) }
+        let policy = SessionPolicy(pronunciation: reader.study.checks && reader.study.vowels
+            ? .only(["short_vowel", "missing_shadda", "madd_natural"]) : nil)
+        state = .preparing
+        errorMessage = nil
+        worker = Task {
+            var mic: LocalMicrophone?
+            var session: TilawaSession?
+            var failure: String?
+            do {
+                let model = try await loadModel(at: reader.corpus.mushaf.pdf.deletingLastPathComponent())
+                while true {
+                    let origin = drill?.first ?? start
+                    let lastVerse = drill?.last.verse ?? reader.reading.chapter.count
+                    try Task.checkCancellation()
+                    let live: TilawaSession
+                    switch drill != nil && drill?.last.chapter != origin.chapter ? .anywhere : mode {
+                    case .anywhere:
+                        // Aucun indice lié à la page ouverte, même si on change de sourate.
+                        live = try await model.startFreeRecitation(policy: policy)
+                    case .fromVerse:
+                        let range = Passage(surah: origin.chapter, fromAyah: max(1, origin.verse), toAyah: lastVerse)
+                        live = try await model.startMemorization(range, policy: policy)
+                    }
+                    session = live
+                    try Task.checkCancellation()
+                    let events = live.events
+                    mic = try await LocalMicrophone.open(live, capture: !temporary && reader.learning.keepAudio)
+                    capture = mic
+                    startClock(reader)
+                    try Task.checkCancellation()
+                    state = .searching
+                    if guided?.express == true && deadline == nil {
+                        deadline = Date().addingTimeInterval(180)
+                        timeout = Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(180))
+                            if !Task.isCancelled { self?.stop(commitTail: true) }
+                        }
+                    }
+                    for try await event in events {
+                        try Task.checkCancellation()
+                        consume(event, reader: reader, move: true)
+                        if reader.failed || arrived { break }
+                    }
+                    guard arrived && !reader.failed && !remaining.isEmpty else { break }
+                    inactivity?.cancel()
+                    let final = try await mic?.stop()
+                    mic = nil
+                    session = nil
+                    for event in final ?? [] { consume(event, reader: reader, move: false) }
+                    try Task.checkCancellation()
+                    let next = remaining.removeFirst()
+                    drill = next
+                    arrived = false
+                    paused = false
+                    state = .preparing
+                    reader.select(next.first)
+                    reader.study.nextExercise(next.first)
+                    lastLocked = nil
+                    lastBook = nil
+                    possible = nil
+                    reader.study.giveCue(next, in: reader.reading)
+                }
+            } catch is CancellationError {
+                // L’arrêt demandé conserve le bilan des mots déjà reconnus.
+            } catch MicrophoneFailure.denied {
+                failure = "Autorise le microphone pour Lafzya dans les réglages de l’iPhone."
+            } catch MicrophoneFailure.unavailable {
+                failure = "Le microphone est indisponible. Vérifie la source audio puis réessaie."
+            } catch {
+                failure = "Le suivi vocal est indisponible. Tu peux continuer la lecture et réessayer."
+            }
+            // Une seule session à la fois, y compris si l’arrêt intervient pendant la permission.
+            inactivity?.cancel()
+            inactivity = nil
+            timeout?.cancel()
+            timeout = nil
+            deadline = nil
+            state = .stopping
+            let final: [TilawaEvent]?
+            if let mic { final = try? await mic.stop() }
+            else { final = try? await session?.end() }
+            for event in final ?? [] {
+                consume(event, reader: reader, move: keepTail || !Task.isCancelled)
+            }
+            if !Task.isCancelled { errorMessage = failure } else { failure = nil }
+            capture = nil
+            finishedRange = arrived
+            if testing && reader.quiz.running {
+                reader.quiz.spoken.formUnion(reader.study.spoken)
+                reader.quiz.errors.append(contentsOf:reader.study.sessionErrors)
+            }
+            let report = reader.study.finishSession()
+            let show = guided != nil || reader.study.feedback == .silent
+            if !testing && !reader.quiz.running && interrupted == nil && show && reader.panel == nil && reader.pending == nil && (report || guided != nil) && failure == nil && (!Task.isCancelled || keepTail || guided?.exam == true) {
+                reader.panel = report ? .report : .emptyReport
+            }
+            drill = nil
+            paused = false
+            state = .off
+            worker = nil
+        }
+    }
+
+    private func consume(_ event: TilawaEvent, reader: Reader, move: Bool) {
+        func locate(_ word: WordRef) -> Position? {
+            RecitationLocation(chapter: word.surah, verse: word.ayah, word: word.word)
+                .position(in: reader.corpus.mushaf)
+        }
+        switch event {
+        case .checker(let issue):
+            if paused && issue.state.rawValue != "resolved" && issue.state.rawValue != "uncertain" { return }
+            guard let p = locate(issue.location), drill?.contains(p) != false,
+                  let kind = Slip.classify(issue.errorClass.rawValue,
+                                           expected: issue.expected, heard: issue.observed) else { return }
+            if let locked = lastLocked, p.chapter != locked.chapter,
+               issue.state == .confirmed { return }
+            let detail = kind == .vowel ? ReviewItem.difference(issue.expected, issue.observed) : nil
+            if kind == .skipped && issue.state == .confirmed &&
+                reader.study.sessionErrors.contains(where:{ $0.kind == .skipped && $0.position.key == p.key }) { return }
+            let prior = reader.study.latest?.id
+            reader.study.check(id: issue.id, state: issue.state.rawValue, at: p, kind: kind, detail: detail)
+            if kind == .skipped && prior != reader.study.latest?.id && issue.state == .confirmed { signal(reader.study) }
+            let clipID = reader.study.eventID(issue.id)
+            if issue.state == .confirmed, reader.learning.keepAudio,
+               reader.study.history.first?.id == clipID {
+                capture?.mark(clipID, ms: issue.timeMs)
+            } else if issue.state.rawValue == "resolved" || issue.state.rawValue == "uncertain" {
+                capture?.retract(clipID)
+            }
+            if reader.study.latest == nil { paused = false }
+            else if prior != reader.study.latest?.id && reader.study.feedback == .pause && !reader.study.exam {
+                paused = true
+            }
+        case .position(let point) where move && !paused && !arrived:
+            guard point.state == .locked, let hit = point.observed.first,
+                  let next = locate(hit.word) else {
+                if state != .stopping { state = point.state == .ambiguous ? .ambiguous : .searching }
+                return
+            }
+            var first = locate(hit.span.start)
+            let current = lastLocked.map { _ in lastBook ?? reader.reading } ?? reader.reading
+            switch order.inspect(last:lastLocked,next:next,start:first,book:current) {
+            case .wait: return
+            case .foreign(let expected):
+                reader.study.check(id:UUID().uuidString,state:"confirmed",at:expected,kind:.foreign)
+                signal(reader.study)
+                return
+            case .skip(let skipped):
+                for v in skipped {
+                    let p = Position(chapter:next.chapter,verse:v,index:0)
+                    if !reader.study.sessionErrors.contains(where:{ $0.kind == .skipped && $0.position.key == p.key }) {
+                        reader.study.check(id:"jump-\(p.key)",state:"confirmed",at:p,kind:.skipped)
+                    }
+                }
+                signal(reader.study)
+                if first?.key != next.key { first = next }
+            case .accept: break
+            }
+            if !reader.quiz.running && lastLocked != next { comparePassages(next, reader: reader) }
+            if let drill, !drill.contains(next) {
+                if next.order > drill.last.order && state == .following { arrived = true }
+                return
+            }
+            if next != reader.position { reader.select(next) }
+            guard reader.position == next else { return }
+            if lastLocked != next { clock.heard(at: ProcessInfo.processInfo.systemUptime) }
+            lastLocked = next
+            lastBook = reader.reading
+            if let drill, let lower = first, lower.order < drill.first.order { first = drill.first }
+            let completed = reader.study.totals.completed
+            reader.study.follow(next, spanStart: first, in: reader.reading, timeMs: point.timeMs)
+            if reader.study.totals.completed > completed { reader.learning.markDay() }
+            arrived = next == drill?.last && !paused
+            if state != .stopping { state = .following }
+        default: break
+        }
+    }
+
+    func stop(commitTail: Bool = false) {
+        guard let worker else { return }
+        inactivity?.cancel()
+        capture?.closeInput()
+        keepTail = commitTail
+        state = .stopping
+        worker.cancel()
+    }
+
+    private func loadModel(at corpus: URL) async throws -> Tilawa {
+        if let engine { return engine }
+        let files = corpus.appendingPathComponent("Voice", isDirectory: true)
+        // Le cache en lecture seule est fourni avec l’app. Aucun téléchargement au premier usage.
+        var options = TilawaOptions(tier: .lite, telemetry: false)
+        options.models = "v3"
+        options.cacheDirectory = files
+        options.assetBase = files
+        let model = try await Tilawa.create(options)
+        engine = model
+        return model
+    }
+}

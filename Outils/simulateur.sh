@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+if [[ "$1" == "--boot" ]]; then
+device=$(xcrun simctl list devices available -j | python3 -c '
+import sys, json
+devices = json.load(sys.stdin)["devices"]
+for k in sorted(devices, key=lambda x: (".iOS-18-" in x, x), reverse=True):
+    if ".iOS-" not in k: continue
+    phones = [d for d in devices[k] if d["name"].startswith("iPhone")]
+    if phones:
+        p = next((p for p in phones if p["name"] in ("iPhone 17","iPhone 16")), phones[0])
+        print(k, p["name"], file=sys.stderr)
+        print(p["udid"])
+        break')
+test -n "$device"
+echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+xcrun simctl boot "$device"
+exit 0
+fi
+app=$1
+out=$2
+device=${SIM_DEVICE:?}
+xcrun simctl bootstatus "$device"
+echo "Installation de Lafzya"
+xcrun simctl install "$device" "$app"
+bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR
+sleep 15
+xcrun simctl io "$device" screenshot "$out/Accueil.png"
+xcrun simctl terminate "$device" "$bundle"
+capture() {
+    local name=$1
+    shift
+    xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@"
+    sleep 10
+    xcrun simctl io "$device" screenshot "$out/$name.png"
+    xcrun simctl terminate "$device" "$bundle"
+}
+capture Menu -PageTest -Accueil
+capture Fixe -PageTest -Fixe
+capture Modes -PageTest -Modes
+capture Plein -PageTest -Fixe -Plein
+capture Traduction -PageTest
+capture Suivi -PageTest -Suivi
+capture Masque -PageTest -Masque
+capture Programme -PageTest -Programme
+capture Cartes -PageTest -Cartes
+capture Test -PageTest -Quiz
+capture Journal -PageTest -Journal

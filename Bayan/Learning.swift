@@ -1,0 +1,317 @@
+import Foundation
+import Observation
+import FSRS
+
+extension Position {
+    static func occurrence(_ value: Int) -> Position {
+        Position(chapter: value / 1_000_000, verse: value / 1000 % 1000, index: value % 1000)
+    }
+}
+
+enum MeaningMode: String, CaseIterable {
+    case full = "Complète", adaptive = "Mots à apprendre", manual = "À la demande"
+}
+
+struct ForkMatch: Codable, Equatable, Identifiable {
+    let expected: Position
+    let heard: Position
+    var id: String { expected.id + "/" + heard.id }
+}
+
+struct ListeningPlan: Equatable {
+    let chapter, first, last, loops: Int
+    let reciter: String
+}
+
+struct Timings: Decodable {
+    struct Payload: Decodable { let surah: Int; let ayahs: [[Int]] }
+    let data: Payload
+
+    func selected(for plan: ListeningPlan) throws -> [[Int]] {
+        guard plan.chapter == data.surah, plan.first > 0, plan.last >= plan.first else { throw URLError(.badServerResponse) }
+        var rows: [[Int]] = []
+        var previousStart = -1
+        for row in data.ayahs where row.count >= 3 && (plan.first...plan.last).contains(row[0]) {
+            guard row[1] > previousStart, row[2] > row[1] else { throw URLError(.cannotParseResponse) }
+            previousStart = row[1]
+            // Un même verset peut occuper plusieurs segments successifs (Al-Husary 37:151).
+            if let last = rows.last, last[0] == row[0] {
+                rows[rows.count - 1][2] = max(last[2], row[2])
+            } else {
+                guard row[0] == plan.first + rows.count else { throw URLError(.cannotParseResponse) }
+                rows.append(row)
+            }
+        }
+        guard rows.last?.first == plan.last else { throw URLError(.cannotParseResponse) }
+        return rows
+    }
+}
+
+@Observable final class Learning {
+    private struct Index: Decodable {
+        let groups: [[Int]]
+        let forks: [Int:[Int]]
+        let total: Int
+    }
+    private struct Store: Codable {
+        var seen: [Int:Int] = [:]
+        var cards: [Int:Card] = [:]
+        var fast: [Int:Double]?
+        var newDay: String?
+        var newWords: [Int]?
+        var session: [Position]?
+        var today: [Int] = []
+        var day = ""
+        var dates: Set<String> = []
+        var confusions: [ForkMatch] = []
+    }
+    private let defaults: UserDefaults
+    private let file: URL?
+    private var state: Store
+    private let index: Index
+    private let terms: [Int:Int]
+    private let groups: [Int:[Int]]
+    private var previous: Store?
+    var canUndo: Bool { previous != nil }
+    var session: [Position] { state.session ?? [] }
+    var limit: Int { didSet { defaults.set(limit,forKey:"words.limit") } }
+    var allowance: Int { max(0,limit - (state.newDay == Self.day(Date()) ? state.newWords?.count ?? 0 : 0)) }
+    private(set) var saveFailed = false
+    var mode: MeaningMode { didSet { defaults.set(mode.rawValue, forKey: "reading.mode") } }
+    var keepAudio: Bool { didSet { defaults.set(keepAudio, forKey: "reading.keepClips") } }
+
+    init(defaults: UserDefaults, directory: URL) {
+        self.defaults = defaults
+        limit = min(30,max(1,defaults.object(forKey:"words.limit") as? Int ?? 5))
+        file = defaults === UserDefaults.standard
+            ? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                            appropriateFor: nil, create: true))?.appendingPathComponent("learning.json") : nil
+        let bytes = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: "words.progress")
+        state = bytes.flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
+        let root = directory.appendingPathComponent("learning.json")
+        let data = try? JSONDecoder().decode(Index.self, from: Data(contentsOf: root))
+        index = data ?? Index(groups: [], forks: [:], total: 0)
+        terms = Dictionary(uniqueKeysWithValues: (data?.groups ?? []).flatMap { g in g.map { ($0,g[0]) } })
+        groups = Dictionary(uniqueKeysWithValues: (data?.groups ?? []).map { ($0[0],$0) })
+        mode = defaults.string(forKey: "reading.mode").flatMap(MeaningMode.init(rawValue:))
+            ?? (defaults.bool(forKey:"study.hideMeaning") ? .manual : .full)
+        keepAudio = defaults.bool(forKey: "reading.keepClips")
+    }
+
+    @ObservationIgnored private var pendingWords = 0
+    func flushWords() { if pendingWords > 0 { persist() } }
+
+    private func persist() {
+        do {
+            let data = try JSONEncoder().encode(state)
+            if let file { try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen]) }
+            else { defaults.set(data, forKey: "words.progress") }
+            pendingWords = 0
+            saveFailed = false
+        } catch { saveFailed = true }
+    }
+
+    static func day(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year,.month,.day], from: date)
+        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+    func active(_ date: Date) -> Bool { state.dates.contains(Self.day(date)) }
+    func markDay(_ now: Date = Date()) {
+        if state.dates.insert(Self.day(now)).inserted { persist() }
+    }
+    func streak(_ now: Date = Date()) -> Int {
+        let start = active(now) ? 0 : 1
+        var n = 0
+        while let date = Calendar.current.date(byAdding: .day, value: -start-n, to: now), active(date) { n += 1 }
+        return n
+    }
+
+    func term(_ p: Position) -> Int { terms[p.order] ?? p.order }
+    private func solid(_ key: Int) -> Bool {
+        guard let card = state.cards[key] else { return false }
+        return card.reps >= 2 && card.stability >= 3 && card.due > Date()
+    }
+    func learned(_ p: Position) -> Bool { solid(term(p)) }
+    var seenCount: Int { state.seen.count }
+    var knownCount: Int { state.cards.keys.filter(solid).count }
+    var coverage: Double {
+        let n = state.cards.keys.filter(solid).reduce(0) { $0 + (groups[$1]?.count ?? 1) }
+        return Double(n) / Double(max(1, index.total))
+    }
+    var due: [Position] {
+        let now = Date()
+        return state.cards.filter { $0.value.due <= now }.sorted { $0.value.due < $1.value.due }
+            .map { Position.occurrence(state.seen[$0.key] ?? $0.key) }
+    }
+    func encounter(_ positions: [Position]) {
+        var changed = false
+        for p in positions where p.verse > 0 {
+            let key = term(p)
+            if state.seen[key] == nil { state.seen[key] = p.order; changed = true }
+        }
+        if changed {
+            pendingWords += 1
+            if pendingWords >= 20 || file == nil { persist() }
+        }
+    }
+    func preview(_ p: Position, _ grade: Grade, now: Date) -> Date {
+        let k = term(p)
+        return WordSchedule.next(state.cards[k],fast:state.fast?[k],grade:grade,now:now).card.due
+    }
+
+    func newCards(eligible: Set<Int>) -> [Position] {
+        let matched = groups.compactMap { key, list -> (Position,Int)? in
+            guard state.cards[key] == nil, let occurrence = list.first(where:{ eligible.contains($0/1000) }) else { return nil }
+            return (.occurrence(occurrence),list.count)
+        }.sorted { $0.1 == $1.1 ? $0.0.order < $1.0.order : $0.1 > $1.1 }
+        var used = Set<Int>(), result = [Position]()
+        let tail = state.seen.values.sorted().map(Position.occurrence)
+        for p in matched.map(\.0) + tail {
+            if result.count >= allowance { break }
+            let key = term(p)
+            if state.cards[key] == nil && p.verse > 0 && used.insert(key).inserted { result.append(p) }
+        }
+        return result
+    }
+
+    func beginCards(_ new: [Position]) {
+        previous = nil
+        var used = Set<Int>()
+        var free = allowance
+        state.session = (due + session + new).filter { p in
+            let k = term(p)
+            guard used.insert(k).inserted else { return false }
+            if state.cards[k] != nil { return true }
+            guard free > 0 else { return false }
+            free -= 1
+            return true
+        }
+        persist()
+    }
+
+    func undo() {
+        guard let old = previous else { return }
+        state = old
+        previous = nil
+        persist()
+    }
+
+    func grade(_ p: Position, _ grade: Grade, now: Date = Date()) {
+        let k = term(p)
+        previous = state
+        let updated = WordSchedule.next(state.cards[k],fast:state.fast?[k],grade:grade,now:now)
+        if state.newDay != Self.day(now) { state.newDay = Self.day(now); state.newWords = [] }
+        if state.cards[k] == nil { state.newWords?.append(k) }
+        if state.fast == nil { state.fast = [:] }
+        state.fast?[k] = updated.fast
+        state.cards[k] = updated.card
+        state.seen[k] = p.order
+        state.session = session.filter { term($0) != k }
+        if updated.card.due.timeIntervalSince(now) <= 600 { state.session?.append(p) }
+        persist()
+    }
+    func nextDate(_ p: Position) -> Date? { state.cards[term(p)]?.due }
+
+    func dailyWords(priority: [Position], fallback: [Position], now: Date = Date()) -> [Position] {
+        let day = Self.day(now)
+        if state.day != day { state.today = []; state.day = day }
+        if state.today.count < 3 {
+            var used = Set(state.today.map { term(.occurrence($0)) })
+            let seen = state.seen.values.sorted().map(Position.occurrence)
+            for p in priority + seen + fallback where p.verse > 0 {
+                let key = term(p)
+                if let card = state.cards[key], card.due > now { continue }
+                if !used.insert(key).inserted { continue }
+                let other = groups[key]?.first { $0/1000 != p.key }
+                state.today.append(other ?? p.order)
+                if state.today.count == 3 { break }
+            }
+            persist()
+        }
+        return state.today.map(Position.occurrence)
+    }
+
+    var confusions: [ForkMatch] { state.confusions }
+    func alternatives(_ expected: Position) -> [Position] {
+        (index.forks[expected.order] ?? []).map(Position.occurrence)
+    }
+    func addMatch(_ expected: Position, heard: Position) {
+        let pair = ForkMatch(expected: expected, heard: heard)
+        guard alternatives(expected).contains(heard), state.confusions.first != pair else { return }
+        state.confusions.removeAll { $0 == pair }
+        state.confusions.insert(pair, at: 0)
+        state.confusions = Array(state.confusions.prefix(20))
+        persist()
+    }
+    func dismiss(_ match: ForkMatch) { state.confusions.removeAll { $0 == match }; persist() }
+}
+
+enum Strength: String, CaseIterable {
+    case new = "Non appris", weak = "Fragile", practice = "À consolider", solid = "Solide"
+}
+
+extension Reader {
+    func strength(_ key: Int, difficulties: Set<Int>, now: Date = Date()) -> Strength {
+        guard study.memorized.contains(key) else { return .new }
+        if difficulties.contains(key) { return .weak }
+        guard let card = study.reviews.cards[key] else { return .practice }
+        if card.due < now.addingTimeInterval(-86400) { return .weak }
+        return card.reps >= 2 && card.due > now && card.stability >= 3 ? .solid : .practice
+    }
+
+    var pageLinks: [Drill] {
+        let pages = corpus.mushaf.pages
+        return zip(pages, pages.dropFirst()).compactMap { left, right -> Drill? in
+            guard let p = left.last?.position, let q = right.first?.position,
+                  p.verse > 0, q.chapter == p.chapter, q.verse == p.verse+1,
+                  let end = right.last(where: { $0.position.key == q.key })?.position else { return nil }
+            return Drill(first: .first(p.key), last: end)
+        }
+    }
+
+    func surprise() -> [Drill] {
+        var result: [Drill] = []
+        for key in study.memorized.shuffled() {
+            let end = study.memorized.contains(key+1) ? key+1 : key
+            if var d = drill(from: key, through: end) {
+                guard let book = try? corpus.read(d.first.chapter) else { continue }
+                let length = book.verse(d.first.verse).words.count
+                guard length > 1 || end != key else { continue }
+                d.cue = min(3, max(1, length/3))
+                result.append(d)
+            }
+            if result.count == 5 { break }
+        }
+        return result
+    }
+
+    func vocabulary(for keys: Set<Int>, limit: Int = 100) -> [Position] {
+        var positions: [Position] = []
+        var used = Set<Int>()
+        var book: Reading?
+        for key in keys.sorted() {
+            let start = Position.first(key)
+            if book?.chapter.id != start.chapter { book = try? corpus.read(start.chapter) }
+            guard let book, book.contains(start) else { continue }
+            for i in book.verse(start.verse).words.indices {
+                let p = Position(chapter: start.chapter, verse: start.verse, index: i)
+                guard used.insert(learning.term(p)).inserted else { continue }
+                positions.append(p)
+                if positions.count == limit { return positions }
+            }
+        }
+        return positions
+    }
+
+    func nextWords(after p: Position, count: Int) -> [Position] {
+        guard let book = try? corpus.read(p.chapter), book.contains(p) else { return [] }
+        let start = book.distance(p) + 1
+        return (start..<min(start+count,book.wordCount)).map { book.position(at: $0) }
+    }
+}
+
+struct RecitationClock {
+    private var last: TimeInterval = 0
+    mutating func heard(at time: TimeInterval) { last = time }
+    func expired(at time: TimeInterval) -> Bool { time-last >= 30 }
+}

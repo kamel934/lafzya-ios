@@ -1,0 +1,880 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+let corpus = try Corpus(directory: URL(fileURLWithPath: "Bayan/Corpus", isDirectory: true))
+let suite = "Bayan-Tests-\(UUID().uuidString)"
+let settings = UserDefaults(suiteName: suite)!
+defer { settings.removePersistentDomain(forName: suite) }
+let reader = try Reader(corpus: corpus, defaults: settings)
+precondition(reader.position == .start && reader.verse.id == 1 && !reader.tajwid)
+precondition(!reader.hasPreviousWord && reader.hasNextWord)
+reader.step(-1)
+precondition(reader.position == .start)
+reader.step(1)
+let word = reader.word.arabic
+reader.tajwid = true
+reader.night = true
+reader.size = 38
+reader.toggleSaved()
+let restored = try Reader(corpus: corpus, defaults: settings)
+precondition(restored.marked && restored.tajwid && restored.night && restored.size == 38)
+precondition(restored.position == reader.position && restored.word.arabic == word)
+restored.toggleSaved()
+precondition(restored.saved.isEmpty)
+reader.open(1, fromEnd: true)
+precondition(reader.hasPreviousWord && reader.hasNextWord)
+reader.step(1)
+precondition(reader.position == Position(chapter: 2, verse: 0, index: 0))
+reader.step(-1)
+precondition(reader.position.chapter == 1 && reader.position == reader.reading.last)
+reader.open(9)
+precondition(reader.position.verse == 1)
+reader.open(114, fromEnd: true)
+precondition(reader.hasPreviousWord && !reader.hasNextWord)
+reader.step(1)
+precondition(reader.position == reader.reading.last && reader.position.chapter == 114)
+reader.open(2, at: Position(chapter: 2, verse: 282, index: 0))
+precondition(reader.verse.words.count > 120)
+reader.open(1, at: Position(chapter: 1, verse: 7, index: 999))
+precondition(reader.position.chapter == 2 && reader.failed)
+precondition(corpus.chapters[0].matches("fatiha") && corpus.chapters[1].matches("vache"))
+var verses = 0, words = 0, supplements = 0, spans = 0
+var rules = Set<Rule>()
+let atlas = corpus.mushaf
+// Écrans portrait, hauteur du lecteur après retrait des zones système et des deux barres.
+let screens: [(CGFloat, CGFloat, CGFloat)] = [(375,667,20), (375,812,78), (393,852,93),
+                                            (402,874,96), (430,932,93), (440,956,96)]
+var ordered: [Position] = []
+for chapter in corpus.chapters {
+    let book = try corpus.read(chapter.id)
+    precondition((book.first.verse == 0) == ![1, 9].contains(chapter.id))
+    for verse in book.verses {
+        for i in verse.words.indices {
+            ordered.append(Position(chapter: chapter.id, verse: verse.id, index: i))
+        }
+        guard verse.id != 0 else { continue }
+        verses += 1
+        for (i, w) in verse.words.enumerated() {
+            words += 1
+            if w.supplement { supplements += 1 }
+            precondition(!w.arabic.isEmpty && !w.french.isEmpty && !w.arabic.contains("<"))
+            let position = Position(chapter: chapter.id, verse: verse.id, index: i)
+            precondition(book.position(at: book.distance(position)) == position)
+            var end = 0
+            for span in w.spans {
+                spans += 1
+                precondition(span.start >= end && span.start < span.end && span.end <= w.arabic.utf16.count)
+                end = span.end
+                rules.insert(span.rule)
+            }
+        }
+    }
+}
+precondition(verses == 6236 && words == 77432 && supplements == 3 && spans == 69890)
+precondition(rules == Set(Rule.allCases))
+precondition(atlas.pages.flatMap { $0.map(\.position) } == ordered)
+precondition(atlas.pages.count == 604 && ordered.count == 77880)
+for (i, regions) in atlas.pages.enumerated() {
+    let page = i + 1
+    for night in [false, true] {
+        precondition(Mushaf.sheet(page: page, tajwid: false, night: night) == page)
+        precondition(Mushaf.sheet(page: page, tajwid: true, night: night) == page + (night ? 604 : 0))
+    }
+    reader.goToPage(page)
+    precondition(reader.page == page && reader.position == regions[0].position)
+    let content = try reader.pageWords()
+    precondition(content.count == regions.count)
+    for dockHeight: CGFloat in [56, 144] {
+        let crop = Mushaf.window(page: page)
+        precondition(CGRect(origin: .zero, size: Mushaf.size).contains(crop))
+        for (width, height, insets) in screens {
+            let available = CGSize(width: width, height: height - insets - (48 + dockHeight))
+            let scale = Mushaf.fit(page: page, available: available)
+            precondition(crop.width * scale <= available.width + 0.001)
+            precondition(crop.height * scale <= available.height + 0.001)
+            let old = min(width / 450, (height - insets - 257) / 740)
+            precondition(scale > old * (dockHeight == 56 ? 1.2 : 1.04))
+            for area in regions {
+                let frame = area.rect(page: page)
+                precondition(crop.contains(frame) && frame.maxY + 3.4 <= crop.maxY)
+                let center = CGPoint(x: (frame.midX - crop.minX) * scale, y: (frame.midY - crop.minY) * scale)
+                let source = CGPoint(x: center.x / scale + crop.minX, y: center.y / scale + crop.minY)
+                precondition(frame.contains(source))
+            }
+        }
+    }
+    for area in regions {
+        let frame = area.rect(page: page)
+        precondition(CGRect(origin: .zero, size: Mushaf.size).contains(frame))
+        let hit = atlas.hit(CGPoint(x: frame.midX, y: frame.midY), on: page)
+        precondition(hit == area.position && atlas.page(of: area.position) == page)
+    }
+}
+precondition(atlas.pages[0].map(\.row).last == 8)
+precondition(atlas.pages[2].first?.position == Position(chapter: 2, verse: 6, index: 0))
+precondition(Set(atlas.pages[603].map { $0.position.chapter }) == [112,113,114])
+reader.select(Position(chapter: 113, verse: 2, index: 0))
+precondition(reader.page == 604 && reader.verse.id == 2 && reader.position.chapter == 113)
+reader.goToPage(605)
+precondition(reader.page == 604)
+reader.goToPage(3)
+reader.step(-1)
+precondition(reader.page == 2)
+reader.step(1)
+precondition(reader.page == 3)
+let resumed = try Reader(corpus: corpus, defaults: settings)
+precondition(resumed.page == 3 && resumed.position == reader.position)
+print("OK — 604 pages, \(ordered.count) zones tactiles et ordre de lecture, dont la page 604 multisourate.")
+print("OK — \(corpus.chapters.count) sourates, \(verses) versets, \(words) mots, \(spans) plages, \(rules.count) règles.")
+print("OK — navigation, basmala, lignes, recherche, carnet, réglages et reprise.")
+print("OK — cadrage normal et plein écran sur \(screens.count) formats, zones de texte et repères inclus.")
+
+struct AudioIndex: Decodable {
+    struct Entry: Decodable {
+        let s, a: Int
+        let w: [String]
+    }
+    let ayahs: [Entry]
+}
+let audio = URL(fileURLWithPath: "Bayan/Corpus/Voice", isDirectory: true)
+let reference = try JSONDecoder().decode(AudioIndex.self, from: Data(contentsOf: audio.appendingPathComponent("reference/ref-v3.json")))
+let modelURL = audio.appendingPathComponent("tilawa-v3-lite-c16-l256-int8@1/model.onnx")
+let bytes = try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+precondition(bytes == 24_869_045 && reference.ayahs.count == 6_236)
+var locations: [Position] = []
+for ayah in reference.ayahs {
+    for i in ayah.w.indices {
+        let spot = RecitationLocation(chapter: ayah.s, verse: ayah.a, word: i+1)
+        let p = spot.position(in: atlas)!
+        if p == locations.last {
+            precondition(ayah.s == 37 && ayah.a == 130 && i == 3)
+        } else { locations.append(p) }
+    }
+}
+precondition(locations == ordered.filter { $0.verse != 0 })
+for invalid in [(0,1,1), (2,0,1), (1,1,0), (37,130,5), (115,1,1)] {
+    precondition(RecitationLocation(chapter: invalid.0, verse: invalid.1, word: invalid.2).position(in: atlas) == nil)
+}
+for (s,v,w,page) in [(71,7,6,570), (2,6,4,3), (112,1,4,604), (1,1,1,1)] {
+    reader.select(RecitationLocation(chapter: s, verse: v, word: w).position(in: atlas)!)
+    precondition(reader.page == page && reader.verse.id == v && reader.position.index == w-1)
+}
+print("OK — index vocal, 77 433 positions Tilawa vers 77 432 mots Bayān, changements de page et de sourate.")
+
+let study = reader.study
+let chapter112 = corpus.chapters[111]
+let start112 = Position(chapter: 112, verse: 1, index: 0)
+reader.open(112, at: start112)
+study.mask(true, at: start112)
+study.begin(at: start112)
+study.hint(in: reader.reading)
+precondition(study.frenchHint && study.revealed.isEmpty && study.prompt == start112)
+study.hint(in: reader.reading)
+precondition(study.revealed == [start112] && !study.frenchHint && study.prompt?.index == 1)
+precondition(study.memorized.isEmpty)
+let last112 = Position(chapter: 112, verse: 1, index: 3)
+study.follow(last112, spanStart: last112, in: reader.reading)
+precondition(study.memorized.isEmpty)
+study.begin(at: start112)
+study.follow(last112, spanStart: start112, in: reader.reading)
+precondition(study.revealed.count == 4 && study.known(112,1) && study.count(chapter112) == 1)
+precondition(study.prompt?.verse == 2 && study.prompt?.index == 0)
+study.setKnown(chapter112, true)
+precondition(study.count(chapter112) == 4)
+study.setKnown(chapter112, false, verse: 3)
+precondition(!study.known(112,3) && study.count(chapter112) == 3)
+study.mask(false, at: last112)
+study.follow(reader.reading.last, spanStart: start112, in: reader.reading)
+precondition(study.count(chapter112) == 3 && study.revealed.isEmpty)
+for kind in [Slip.wrong, .omitted, .added, .skipped, .vowel, .length, .doubling] {
+    let n = study.history.count
+    study.check(id: kind.rawValue, state: "suspected", at: start112, kind: kind)
+    precondition(study.history.count == n)
+    for _ in 0...1 { study.check(id: kind.rawValue, state: "confirmed", at: start112, kind: kind) }
+    precondition(study.history.count == n + 1 && study.flagged.contains(start112))
+    study.check(id: kind.rawValue, state: "resolved", at: start112, kind: kind)
+    precondition(study.history.count == n && study.flagged.isEmpty)
+}
+study.check(id: "a", state: "confirmed", at: start112, kind: .wrong)
+study.check(id: "a", state: "uncertain", at: start112, kind: .wrong)
+precondition(study.history.isEmpty)
+study.vowels = false
+study.check(id: "b", state: "confirmed", at: start112, kind: .vowel)
+precondition(study.history.isEmpty)
+study.check(id:"c", state:"confirmed", at: last112, kind: .omitted)
+study.note(.vowel, at: last112)
+reader.select(last112)
+let restart = try Reader(corpus: corpus, defaults: settings)
+precondition(restart.position == last112 && restart.page == 604)
+precondition(restart.study.history.count == 2 && !restart.study.vowels && restart.study.count(chapter112) == 3)
+precondition(Slip.classify("wrong_word",expected:"هuوa",heard:"هiوa") == .vowel)
+precondition(Slip.classify("wrong_word",expected:"هuوa",heard:"قuل") == .wrong)
+precondition(ReviewItem.difference("هuوa","هiوa")?.contains("kasra") == true)
+print("OK — dévoilement, indices, versets entiers, sourates connues, reprise au mot, erreurs et rétractations.")
+var sizes = [String:Int]()
+for ch in corpus.chapters {
+    for v in try corpus.read(ch.id).verses where v.id > 0 { sizes["\(ch.id):\(v.id)"] = v.words.count }
+}
+for (key, matches) in corpus.echoes {
+    precondition(Set(matches.map(\.id)).count == matches.count && sizes[key] != nil)
+    for match in matches {
+        precondition(match.id != key && sizes[match.id] != nil)
+        precondition(match.left.allSatisfy { (0..<sizes[key]!).contains($0) })
+        precondition(match.right.allSatisfy { (0..<sizes[match.id]!).contains($0) })
+    }
+}
+precondition(corpus.echoes["94:5"]?.contains { $0.id=="94:6" && $0.left == [0] && $0.right == [0] } == true)
+print("OK — \(corpus.echoes.count) versets rapprochés, index et écarts contrôlés.")
+
+let maskedReader = try Reader(corpus: corpus, defaults: settings)
+let mode = maskedReader.study
+let before = mode.memorized
+mode.begin(at: maskedReader.position)
+for (n, page) in atlas.pages.enumerated() {
+    let places = page.filter { $0.position.verse != 0 }
+    let here = places[places.count / 2].position
+    let book = try corpus.read(here.chapter)
+    mode.mask(true, at: here)
+    precondition(mode.concealed(on: page).count == page.count)
+    mode.follow(here, spanStart: here, in: book)
+    let cut = page.firstIndex(where: { $0.position == here })!
+    let hidden = mode.concealed(on: page)
+    precondition(hidden == Set(page.dropFirst(cut + 1).map(\.position)), "masque page \(n+1)")
+    if book.verse(here.verse).words.count > 1 {
+        precondition(before.contains(Study.key(here.chapter,here.verse)) == mode.known(here.chapter,here.verse))
+    }
+}
+let mid = Position(chapter:71, verse:7, index:6)
+let nuh = try corpus.read(71)
+mode.maskDuringRecitation(at: mid, in: nuh)
+precondition(mode.prompt?.index == 7 && !mode.known(71,7))
+let remaining = mode.concealed(on: atlas.pages[569])
+precondition(remaining.contains(mode.prompt!) && !remaining.contains(mid))
+precondition(!remaining.contains(where: { $0.chapter == 70 }))
+mode.hint(in: nuh)
+precondition(mode.concealed(on: atlas.pages[569]) == remaining)
+mode.hint(in: nuh)
+precondition(mode.concealed(on: atlas.pages[569]).count == remaining.count - 1)
+print("OK — dévoilement du début de chacune des 604 pages, dont la transition de 70 à 71 et les indices.")
+
+let suite2 = "Bayan-Read-\(UUID().uuidString)"
+let pref2 = UserDefaults(suiteName: suite2)!
+defer { pref2.removePersistentDomain(forName: suite2) }
+let app = try Reader(corpus: corpus, defaults: pref2)
+precondition(app.edition == .madani1441 && app.bookmarks.isEmpty)
+app.open(71, at: mid)
+precondition(app.page == 570 && app.section.juz == 29 && app.section.hizb == 57)
+app.toggleBookmark()
+precondition(app.bookmarkHere == mid && app.saved.isEmpty)
+let moving = Position(chapter:70, verse:40, index:0)
+app.open(70, at:moving)
+precondition(app.page == 569)
+app.toggleBookmark()
+for edition in Edition.allCases {
+    app.setEdition(edition)
+    let m = app.corpus.mushaf
+    precondition(!app.failed && app.edition == edition && app.position == moving)
+    precondition(app.page == (edition == .madani1405 ? 570 : 569))
+    precondition(app.bookmarks.contains(mid) && app.bookmarks.contains(moving))
+    precondition(m.pages.flatMap { $0.map(\.position) } == ordered)
+    for (i, regions) in m.pages.enumerated() {
+        let n = i + 1
+        let box = Mushaf.window(page:n)
+        for area in regions {
+            let frame = area.rect(page:n)
+            precondition(box.contains(frame) && m.page(of:area.position) == n)
+            precondition(m.hit(CGPoint(x:frame.midX,y:frame.midY), on:n) == area.position)
+        }
+        precondition(m.sheetNumber(page:n,tajwid:false,night:false) == n)
+        precondition(m.sheetNumber(page:n,tajwid:true,night:true) == n + (edition == .madani1405 ? 604 : 1208))
+    }
+}
+let app2 = try Reader(corpus:corpus,defaults:pref2)
+precondition(app2.edition == .madani1405 && app2.bookmarks.count == 2 && app2.position == moving)
+app2.removeBookmark(moving)
+app2.setEdition(.madani1441)
+app2.open(71,at:mid)
+precondition(app2.bookmarkHere == mid)
+app2.toggleBookmark()
+precondition(app2.bookmarks.isEmpty)
+app2.open(114,at:Position(chapter:114,verse:6,index:0))
+precondition(app2.section.juz == 30 && app2.section.hizb == 60)
+print("OK — 3 éditions, 233 640 zones, page 569 ↔ 570, marque-pages, juz et hizb.")
+app2.open(112,at:start112)
+let stats = app2.study
+stats.mask(true,at:start112)
+app2.disclose(.word)
+precondition(stats.revealed == [start112] && stats.prompt?.index == 1)
+app2.disclose(.verse)
+precondition(stats.revealed.count == 4 && stats.prompt?.verse == 2)
+app2.disclose(.verse)
+precondition(stats.revealed.count == 6 && stats.prompt?.verse == 3)
+precondition(stats.totals.completed == 0 && stats.memorized.isEmpty)
+app2.disclose(.verse)
+app2.disclose(.verse)
+precondition(stats.prompt?.chapter == 113)
+app2.disclose(.word)
+precondition(app2.position.chapter == 113 && stats.prompt?.index == 1)
+app2.open(112,at:start112)
+stats.mask(false,at:start112)
+stats.begin(at:start112)
+for repeatNo in 0...1 {
+    for index in 0..<4 {
+        let q = Position(chapter:112, verse:1, index:index)
+        stats.follow(q,spanStart:start112,in:app2.reading,timeMs:Double(4*repeatNo+index+1)*500)
+    }
+}
+precondition(stats.totals.completed == 2 && stats.totals.unique.count == 1 && stats.totals.seconds == 4)
+precondition(stats.memorized.isEmpty)
+stats.mask(true,at:start112)
+stats.follow(Position(chapter:112,verse:2,index:1),spanStart:Position(chapter:112,verse:2,index:0),in:app2.reading,timeMs:64000)
+stats.finishSession()
+let again = try Reader(corpus:corpus,defaults:pref2)
+precondition(again.study.totals.completed == 3 && again.study.totals.unique.count == 2)
+precondition(again.study.totals.seconds == 7 && again.study.count(chapter112) == 1)
+print("OK — mot, verset, passage à une autre sourate, achèvement, répétitions, durée et persistance.")
+
+let nav = try Reader(corpus: corpus, defaults: pref2)
+nav.goToPage(571)
+let nuh11 = Position(chapter: 71, verse: 11, index: 0)
+precondition(nav.position == nuh11 && nav.section.juz == 29 && nav.section.hizb == 57)
+precondition(nav.passage(" 71: 11") == nuh11 && nav.passage("71:29") == nil)
+precondition(nav.passage("1:0") == nil && nav.passage("71:") == nil && nav.passage("71:11:1") == nil)
+nav.step(1)
+let lastWord = nav.position
+nav.open(18)
+nav.open(1)
+nav.step(1)
+let navAgain = try Reader(corpus: corpus, defaults: pref2)
+precondition(navAgain.recent[2] == lastWord && navAgain.recent[0] == nav.position)
+navAgain.panel = .chapters
+navAgain.open(71, at: lastWord)
+precondition(navAgain.locator == lastWord && navAgain.panel == nil)
+navAgain.study.mask(true, at: lastWord)
+navAgain.panel = .search
+navAgain.open(71, at: nuh11)
+precondition(navAgain.locator == nil)
+let nuhPage = navAgain.corpus.mushaf.pages[570]
+precondition(navAgain.study.concealed(on: nuhPage).count == nuhPage.count)
+navAgain.disclose(.meaning)
+precondition(navAgain.study.frenchHint && navAgain.study.concealed(on: nuhPage).count == nuhPage.count)
+navAgain.disclose(.word)
+precondition(!navAgain.study.frenchHint && navAgain.study.concealed(on: nuhPage).count == nuhPage.count - 1)
+navAgain.disclose(.verse)
+precondition(navAgain.study.prompt?.verse == 12 && navAgain.study.concealed(on: nuhPage).count == nuhPage.count - 4)
+navAgain.study.mask(false, at: nuh11)
+precondition(navAgain.recent.filter { $0.chapter == 71 }.count == 1)
+do {
+    let masad = Position(chapter: 111, verse: 3, index: 3)
+    let page = atlas.pages[602]
+    let book = try corpus.read(111)
+    let mask = Study(defaults: pref2, corpus: corpus)
+    mask.mask(true, at: masad)
+    mask.reveal(.meaning, in: book)
+    precondition(mask.concealed(on: page).count == page.count)
+    mask.reveal(.word, in: book)
+    let first = Position(chapter: 111, verse: 3, index: 0)
+    precondition(mask.concealed(on: page) == Set(page.map(\.position).filter { $0.order > first.order }))
+    mask.reveal(.verse, in: book)
+    mask.reveal(.verse, in: book)
+    precondition(mask.prompt == Position(chapter: 111, verse: 5, index: 0))
+    precondition(mask.concealed(on: page) == Set(page.map(\.position).filter { $0.chapter == 111 && $0.verse == 5 }))
+    precondition(!mask.known(111, 3) && !mask.known(111, 4))
+}
+for n in 1...60 {
+    let p = corpus.partitions.startOfHizb(n)!
+    precondition(corpus.mushaf.page(of: p) != nil)
+    let pair = corpus.partitions.numbers(at: p)
+    precondition(pair.hizb == n && pair.juz == (n + 1) / 2)
+}
+for n in 1...12 { navAgain.open(n) }
+precondition(navAgain.recent.map(\.chapter) == [12,11,10,9,8,7,6,5])
+print("OK — Nuh, page 571, recherche, reprise au mot près et accès aux 60 hizb.")
+
+let paletteData = try Data(contentsOf: URL(fileURLWithPath: "Outils/tajwid-couleurs.json"))
+let referenceColors = try JSONDecoder().decode([String: [String: String]].self, from: paletteData)
+precondition(referenceColors.count == 8 && Set(Highlight.allCases.map { $0.colors.key }) == Set(referenceColors.keys))
+for h in Highlight.allCases {
+    let c = h.colors
+    precondition(referenceColors[c.key]?["clair"] == String(format: "#%06X", c.day))
+    precondition(referenceColors[c.key]?["sombre"] == String(format: "#%06X", c.night))
+}
+precondition(Set(Rule.allCases.map(\.highlight)) == Set(Highlight.allCases).subtracting([.heavy]))
+precondition(Rule.madda_obligatory_mottasel.highlight == .obligatory)
+precondition(Rule.madda_obligatory_monfasel.highlight == .obligatory)
+precondition(Rule.madda_necessary.highlight == .necessary)
+print("OK — 8 teintes de tajwid de jour et de nuit, 18 règles pour le mot agrandi.")
+
+let searchFile = URL(fileURLWithPath: "Bayan/Corpus/recherche.sqlite")
+let rain = try LocalSearch.find("PLUIE", in: searchFile, scope: .word)
+let heaven = nuh.verse(11).words[1].arabic
+let same = try LocalSearch.find(heaven, in: searchFile, scope: .identical)
+let otherForms = try LocalSearch.find(heaven, in: searchFile, scope: .variants)
+let phrase = try LocalSearch.find("des pluies", in: searchFile, scope: .translation)
+let bare = try LocalSearch.find("السماء", in: searchFile, scope: .word, limit: 500)
+precondition(rain.count == 22 && Set(rain.map { $0.position.key }).count == 18)
+precondition(same.count == 13 && same.contains { $0.position.id == "21:32:2" || $0.position.key == 21032 })
+precondition(!otherForms.isEmpty && otherForms.allSatisfy { $0.arabic != heaven })
+precondition(phrase.contains { $0.position == nuh11 } && bare.contains { $0.position.id == "71:11:2" })
+let quiz = try Continuation.make(nuh11, pair: corpus.echoes["71:11"]!.first!, corpus: corpus)!
+precondition(quiz.at.id == "71:12:1" && quiz.other.id == "11:52:11")
+print("OK — pluie, ciel, arabe sans voyelles, expressions et deux suites de Nuh / Houd.")
+
+let practiceID = UUID().uuidString
+let pref3 = UserDefaults(suiteName: practiceID)!
+defer { pref3.removePersistentDomain(forName: practiceID) }
+let coach = try Reader(corpus: corpus, defaults: pref3)
+coach.open(71, at: nuh11)
+let track = coach.study
+let logbook = track.reviews
+func token(_ i: Int) -> Position { Position(chapter: 71, verse: 11, index: i) }
+track.maskFromWord(token(2))
+precondition(track.prompt == token(2) && !track.concealed(on: nuhPage).contains(token(1)))
+track.mask(true, at: nuh11)
+track.reveal(.word, in: nuh)
+track.reveal(.meaning, in: nuh)
+track.begin(at: nuh11)
+precondition(track.frenchHint && track.prompt == token(1) && track.revealed == [nuh11])
+for i in [0,1,0,2,3] { track.follow(token(i), spanStart: token(i), in: nuh) }
+precondition(!track.known(71,11) && track.totals.completed == 0)
+track.finishSession()
+track.mask(true, at: nuh11)
+track.reveal(.word, in: nuh)
+track.begin(at: nuh11)
+track.follow(start112, spanStart: start112, in: try corpus.read(112))
+precondition(!track.revealed.contains(nuh11) && track.prompt?.chapter == 112)
+track.finishSession()
+track.begin(at: nuh11, exam: true)
+track.reveal(.word, in: nuh)
+track.hint(in: nuh)
+precondition(track.revealed.isEmpty && !track.frenchHint)
+track.check(id: "old", state: "confirmed", at: nuh11, kind: .wrong)
+track.check(id: "old", state: "uncertain", at: nuh11, kind: .wrong)
+track.check(id: "exam", state: "confirmed", at: token(2), kind: .omitted)
+precondition(track.latest == nil && track.flagged.isEmpty)
+for i in [0,1,1,2,3] { track.follow(token(i), spanStart: token(i), in: nuh) }
+precondition(track.known(71,11) && track.totals.completed == 1 && track.revealed.count == 4)
+precondition(track.finishSession() && logbook.last?.exam == true && logbook.last?.errors.count == 1)
+precondition(logbook.last?.grades[nuh11.key] == .again)
+logbook.adjust(nuh11.key,.easy)
+precondition(logbook.cards[nuh11.key]?.reps == 1 && logbook.last?.grades[nuh11.key] == .easy)
+let reload = try Reader(corpus: corpus, defaults: pref3)
+precondition(reload.study.reviews.cards[nuh11.key] == logbook.cards[nuh11.key])
+precondition(reload.reviewGroups(express: false).isEmpty)
+precondition(reload.reviewGroups(express: true).first?.first == nuh11)
+let beforePractice = logbook.difficulties()[token(2)]!
+for _ in 1...13 {
+    track.begin(at: nuh11)
+    track.follow(token(3), spanStart: nuh11, in: nuh)
+    track.finishSession()
+}
+precondition(logbook.samples(token(2)).count == 12 && (logbook.difficulties()[token(2)] ?? 0) < beforePractice)
+precondition(track.history.count == 1 && logbook.difficulties().isEmpty)
+track.setKnown(nuh.chapter, true)
+let dueGroup = coach.reviewGroups(express: false).first!
+precondition(dueGroup.first.verse == 1 && dueGroup.last.verse == 5)
+precondition(coach.boundary(.page)?.last.verse == 28 && coach.boundary(.verse)?.last == token(3))
+coach.open(112, at: start112)
+precondition(coach.boundary(.page)?.last.chapter == 114 && coach.boundary(.hizb)?.last.key == 114006)
+precondition(coach.boundary(.chapter)?.last.key == 112004)
+print("OK — reprise, tentative unique, examen silencieux, bilan, FSRS, correction de note, 12 séances et quatre limites.")
+
+// Une date est modifiable sans nouvelle tentative. Un faux positif retire aussi la difficulté.
+track.mask(true, at: nuh11)
+track.begin(at: nuh11)
+track.reveal(.meaning, in: nuh)
+track.follow(token(3), spanStart: nuh11, in: nuh)
+track.finishSession()
+precondition(logbook.last?.grades[nuh11.key] == .hard)
+track.mask(true, at: nuh11)
+track.begin(at: nuh11)
+track.check(id: "mistake", state: "confirmed", at: token(1), kind: .wrong)
+track.follow(token(3), spanStart: nuh11, in: nuh)
+track.finishSession()
+let reps = logbook.cards[nuh11.key]?.reps
+track.remove(track.history[0].id)
+precondition(logbook.last?.errors.isEmpty == true && logbook.last?.grades[nuh11.key] == .good)
+precondition(logbook.cards[nuh11.key]?.reps == reps && logbook.difficulties()[token(1)] == nil)
+track.begin(at: nuh11, exam: true)
+track.follow(token(2), spanStart: token(2), in: nuh)
+precondition(track.concealed(on: nuhPage).contains(token(1)))
+track.follow(token(3), spanStart: token(3), in: nuh)
+track.finishSession()
+precondition(logbook.last?.grades.isEmpty == true)
+track.feedback = .silent
+track.mask(true, at: nuh11)
+track.begin(at: nuh11)
+track.check(id: "v", state: "confirmed", at: token(1), kind: .vowel)
+track.follow(token(3), spanStart: nuh11, in: nuh)
+precondition(track.flagged.isEmpty && track.latest == nil)
+track.finishSession()
+precondition(logbook.last?.errors.count == 1 && logbook.last?.grades[nuh11.key] == .good)
+track.mask(false, at: nuh11)
+track.begin(at: nuh11)
+track.follow(token(3), spanStart: nuh11, in: nuh)
+track.finishSession()
+precondition(logbook.last?.grades.isEmpty == true)
+for i in 1...60 {
+    let source = corpus.partitions.startOfHizb(i)!
+    let range = coach.boundary(.hizb, at: source)!
+    precondition(range.first == source && range.contains(source))
+    precondition(corpus.partitions.numbers(at: range.last).hizb == i)
+}
+print("OK — indices, retrait d’une erreur, omissions en examen, mode bilan, voyelles, lecture visible et limites des 60 hizb.")
+
+do {
+    let name = "Lafzya-Reading-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName: name)!
+    defer { db.removePersistentDomain(forName: name) }
+    let r = try Reader(corpus: corpus, defaults: db)
+    let last = Position(chapter: 73, verse: 2, index: 3)
+    r.open(73, at: last)
+    precondition(r.page == 574 && r.pageVerses.count == 19)
+    let page = r.corpus.mushaf.pages[r.page - 1]
+    let words = page.filter { $0.position.key == last.key }
+    let bands = WordRegion.verseBands(for: last, on: 574, regions: page, hidden: [])
+    precondition(bands.count == 1 && words.allSatisfy { bands[0].intersects($0.rect(page: 574)) })
+    let partial = WordRegion.verseBands(for: last, on: 574, regions: page, hidden: [words[1].position])
+    precondition(partial.count == 2 && !partial.contains { $0.intersects(words[1].rect(page: 574)) })
+    let log = r.readLog
+    let voice = r.study
+    let first = words[0].position
+    r.choose(first)
+    for _ in 1...3 { r.step(1) }
+    r.toggleMask()
+    r.disclose(.verse)
+    r.toggleMask()
+    r.open(111)
+    precondition(Set(r.pageVerses.map(\.chapter)) == [109, 110, 111])
+    r.open(73, at: last)
+    voice.follow(last, spanStart: first, in: r.reading) // aucun micro actif
+    log.resume(at: 0)
+    log.tick(at: 80)
+    precondition(log.seconds == 60)
+    log.interact(at: 100)
+    log.pause(at: 105)
+    log.tick(at: 200)
+    let restored = ReadingLog(defaults: db)
+    precondition(restored.seconds == 65 && restored.todaySeconds == 65 && restored.sessionSeconds == 0)
+    precondition(ReadingLog.elapsed(65) == "01:05" && ReadingLog.elapsed(3723) == "1:02:03")
+    precondition(voice.totals.completed == 0 && voice.totals.letters == 0 && voice.totals.unique.isEmpty)
+
+    voice.begin(at: first)
+    voice.follow(last, spanStart: words[1].position, in: r.reading)
+    precondition(voice.totals.completed == 0 && voice.totals.letters == 0)
+    voice.finishSession()
+    voice.begin(at: first)
+    voice.follow(words[1].position, spanStart: first, in: r.reading)
+    voice.follow(last, spanStart: first, in: r.reading)
+    voice.follow(last, spanStart: first, in: r.reading)
+    precondition(voice.totals.completed == 1 && voice.totals.letters == 14 && voice.memorized.isEmpty)
+    voice.finishSession()
+    voice.begin(at: first, exam: true)
+    voice.follow(last, spanStart: first, in: r.reading)
+    voice.finishSession()
+    precondition(voice.totals.unique == [last.key] && voice.memorized.contains(last.key))
+    let previous = try Reader(corpus: corpus, defaults: db)
+    let stats = previous.study.totals
+    precondition(stats.completed == 2 && stats.letters == 28 && stats.unique.count == 1)
+    precondition(stats.today.completed == 2 && stats.today.letters == 28)
+    precondition(stats.daily(at: Date().addingTimeInterval(172800)).completed == 0)
+
+    // Données 0.1.3 avec une coche manuelle distincte du seul verset suivi au micro.
+    db.set(Data(#"{"73002":{"letters":14,"date":0}}"#.utf8), forKey: "reading.entries")
+    db.set(Data(#"{"completed":2,"unique":[73001],"seconds":5}"#.utf8), forKey: "study.totals")
+    let migrated = try Reader(corpus: corpus, defaults: db)
+    let old = migrated.study.totals
+    precondition(old.unique == [73001] && old.letters == 11 && old.completed == 2 && old.seconds == 5)
+    precondition(old.today.completed == 0 && old.today.letters == 0 && migrated.readLog.seconds == 65)
+    migrated.study.begin(at: first)
+    migrated.study.follow(last, spanStart: first, in: r.reading)
+    migrated.study.finishSession()
+    let afterUpgrade = try Reader(corpus: corpus, defaults: db)
+    precondition(afterUpgrade.study.totals.letters == 25 && afterUpgrade.study.totals.today.letters == 14)
+    precondition(afterUpgrade.study.totals.unique.count == 2 && afterUpgrade.study.totals.completed == 3)
+}
+print("OK — validation vocale uniquement, temps sans micro, répétitions, examen et migration du journal.")
+
+do {
+    let name = "Lafzya-Learning-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName:name)!
+    defer { db.removePersistentDomain(forName:name) }
+    let r = try Reader(corpus:corpus,defaults:db)
+    let learning = r.learning
+    let at = Position.first(71012)
+    let fork = Position.occurrence(11052010)
+    precondition(learning.alternatives(at).contains(fork))
+    learning.addMatch(at, heard:at)
+    precondition(learning.confusions.isEmpty)
+    learning.addMatch(at, heard:fork)
+    precondition(learning.confusions.count == 1)
+    let links = r.pageLinks
+    precondition(links.count == 554 && links.contains { $0.first.key == 71010 && $0.last.key == 71011 })
+    r.setEdition(.madani1405)
+    precondition(r.pageLinks.count == 548)
+    r.open(71,at:at)
+    r.study.setKnown(r.reading.chapter,true,verse:12)
+    let surprise = r.surprise()
+    precondition(surprise.count == 1 && surprise[0].cue > 0)
+    r.launch(surprise[0])
+    r.study.begin(at:at)
+    r.study.giveCue(surprise[0], in:r.reading)
+    precondition(r.study.revealed.count == surprise[0].cue && r.study.totals.completed == 0)
+    r.study.finishSession()
+    let words = r.vocabulary(for:[71012])
+    learning.encounter(words)
+    let three = learning.dailyWords(priority:words,fallback:[])
+    precondition(three.count == 3 && three == learning.dailyWords(priority:[],fallback:[]))
+    let now = Date()
+    learning.grade(at,.good,now:now)
+    precondition(learning.nextDate(at) != nil)
+    learning.markDay(now)
+    learning.markDay(Calendar.current.date(byAdding:.day,value:-1,to:now)!)
+    let resumed = try Reader(corpus:corpus,defaults:db)
+    precondition(resumed.learning.streak(now) == 2 && resumed.learning.nextDate(at) != nil)
+    precondition(resumed.study.totals.completed == 0)
+    var clock = RecitationClock()
+    clock.heard(at:7)
+    precondition(!clock.expired(at:36.99) && clock.expired(at:37))
+    let plan = ListeningPlan(chapter:71,first:2,last:3,loops:3,reciter:"ali-hudhaifi")
+    let times = try JSONDecoder().decode(Timings.self,from:Data(#"{"data":{"surah":71,"ayahs":[[0,0,1],[1,1,100],[2,110,200],[3,210,300]]}}"#.utf8))
+    let selected = try times.selected(for:plan)
+    precondition(selected.count == 2 && selected.first?[1] == 110 && selected.last?[2] == 300)
+    let repeatPlan = ListeningPlan(chapter:37,first:151,last:151,loops:1,reciter:"mahmoud-husary")
+    let repeated = Timings(data:.init(surah:37,ayahs:[[151,1706690,1717226],[151,1719657,1724706]]))
+    let complete = try repeated.selected(for:repeatPlan)
+    precondition(complete == [[151,1706690,1724706]])
+    let reversed = Timings(data:.init(surah:37,ayahs:[[151,1719657,1724706],[151,1706690,1717226]]))
+    precondition((try? reversed.selected(for:repeatPlan)) == nil)
+    let broken = Timings(data:.init(surah:71,ayahs:[[2,1,100]]))
+    precondition((try? broken.selected(for:plan)) == nil)
+}
+print("OK — exercices, enchaînements, confusions, vocabulaire, calendrier, arrêt du micro et minutages.")
+
+do {
+    let name = "LafzyaTraduction-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName:name)!
+    defer { db.removePersistentDomain(forName:name) }
+    let book = try Reader(corpus:corpus,defaults:db)
+    precondition(book.adjacentVerse(-1) == nil)
+    precondition(book.focusedWord(following:false) == nil)
+    // Un premier mot choisi volontairement doit rester sélectionnable.
+    book.select(.start, focusWord:true)
+    precondition(book.focusedWord(following:false) == .start)
+    book.stepTranslation(1)
+    precondition(book.position == .first(1002))
+    precondition(book.focusedWord(following:false) == nil)
+    precondition(book.focusedWord(following:true) == .first(1002))
+    precondition(book.focusedWord(following:false) == nil)
+    book.stepTranslation(-1)
+    precondition(book.position == .start && book.focusedWord(following:false) == nil)
+    let selected = Position(chapter:111,verse:3,index:3)
+    book.select(selected, focusWord:true)
+    precondition(book.focusedWord(following:false) == selected)
+    book.stepTranslation(1)
+    precondition(book.position == .first(111004) && book.focusedWord(following:false) == nil)
+    book.stepTranslation(-1)
+    precondition(book.position == .first(111003) && book.focusedWord(following:false) == nil)
+    book.select(selected, focusWord:true)
+    book.clearWordSelection()
+    precondition(book.position == selected && book.focusedWord(following:false) == nil)
+    book.open(1,fromEnd:true,focusWord:true)
+    book.stepTranslation(1)
+    precondition(book.position == .first(2001) && book.focusedWord(following:false) == nil)
+    book.select(book.position, focusWord:true)
+    book.panel = .tafsir
+    book.selectInPanel(book.adjacentVerse(-1)!)
+    precondition(book.panel == .tafsir && book.position == .first(1007))
+    let copy = try Reader(corpus:corpus,defaults:db)
+    precondition(book.focusedWord(following:false) == nil)
+    precondition(copy.position == .first(1007) && copy.focusedWord(following:false) == nil)
+    print("OK — lecture sans mot actif, sélection explicite, suivi vocal et changement de sourate.")
+    book.open(114,fromEnd:true)
+    precondition(book.adjacentVerse(1) == nil && book.study.totals.completed == 0)
+    do {
+        let c = book.course
+        var plan = Curriculum()
+        plan.weekdays = Set(1...7)
+        plan.unit = .verses
+        plan.amount = 2
+        plan.period = .days
+        plan.interval = 2
+        let now = Date()
+        let known = Set([1001,1002,1003,1004])
+        c.configure(plan,corpus:corpus,known:known,weak:[1004],now:now)
+        precondition(c.lesson == [114001,114002] && c.revision.first == 1004)
+        let first = Set(c.revision)
+        first.forEach(c.credit)
+        c.refresh(known:known,weak:[],now:Calendar.current.date(byAdding:.day,value:1,to:now)!)
+        precondition(first.isDisjoint(with:c.revision) && first.union(c.revision) == known)
+        plan.reversed = false
+        precondition(plan.target(corpus).first == 78001)
+        plan.scope = .tabarak
+        precondition(plan.target(corpus).first == 67001)
+        plan.scope = .passage
+        plan.chapter = 103; plan.from = 1; plan.through = 3
+        plan.unit = .lines; plan.amount = 1
+        precondition(!c.batch(plan.target(corpus),plan:plan).isEmpty)
+        let asr = try corpus.read(103)
+        let last = Position.first(103001), next = Position.first(103003)
+        var order = PassageOrder()
+        precondition(order.inspect(last:nil,next:last,start:nil,book:asr) == .accept)
+        precondition(order.inspect(last:last,next:next,start:nil,book:asr) == .wait)
+        precondition(order.inspect(last:last,next:next,start:nil,book:asr) == .skip([2]))
+        let remote = Position.first(2002)
+        precondition(order.inspect(last:last,next:remote,start:nil,book:asr) == .wait)
+        if case .foreign(let expected) = order.inspect(last:last,next:remote,start:nil,book:asr) {
+            precondition(expected.chapter == 103)
+        } else { preconditionFailure("Saut de sourate") }
+        precondition(order.inspect(last:asr.last,next:.first(104001),start:nil,book:asr) == .accept)
+        let study = book.study
+        study.checks = true
+        study.feedback = .visual
+        study.begin(at:last)
+        study.check(id:"red",state:"confirmed",at:last,kind:.wrong)
+        study.follow(last,spanStart:last,in:asr)
+        study.finishSession()
+        precondition(study.errorMarks(show:true).red.contains(last) && study.errorMarks(show:false) == ErrorMarks())
+        study.begin(at:last)
+        precondition(study.errorMarks(show:true).yellow.contains(last))
+        study.follow(last,spanStart:last,in:asr)
+        study.finishSession()
+        precondition(!study.errorMarks(show:true).yellow.contains(last) && study.history.contains { $0.position == last })
+        var config = QuizConfig()
+        config.chapters = [103]
+        let quiz = book.quiz
+        let list = config.questions(.chapters,reader:book)
+        precondition(!list.isEmpty && Set(list.map(\.id)).count == list.count)
+        precondition(list.allSatisfy { !$0.expected.isEmpty && $0.drill.exam && $0.words.allSatisfy { $0.chapter == 103 } })
+        quiz.prepare(list)
+        quiz.spoken = Set(list[0].expected)
+        quiz.finishRound(passed:false)
+        precondition(quiz.results.first?.success == true)
+        quiz.prepare([list[0]])
+        quiz.finishRound(passed:true)
+        precondition(quiz.results.first?.success == false)
+        for (i,g) in Grade.allCases.enumerated() {
+            let ref = [3.8275626e-5,0.5974598,4.7777247,53.869392][i]
+            precondition(abs(WordSchedule.initial(g).interval - ref) < 0.003)
+        }
+        let words = book.learning
+        words.limit = 2
+        let positions = words.newCards(eligible:Set(plan.target(corpus)))
+        precondition(positions.count == 2)
+        words.beginCards(positions)
+        let card = positions[0]
+        words.grade(card,.again,now:now)
+        precondition(words.nextDate(card) == now.addingTimeInterval(60) && words.session.last == card)
+        words.undo()
+        precondition(words.nextDate(card) == nil && words.session.first == card)
+        print("OK — cycle, ordre, erreurs persistantes, manches, FSRS 7 et annulation.")
+    }
+    let fr = TafsirRequest(chapter:71,verse:11,edition:.french)
+    let entry = try fr.decode(Data(#"{"surah":71,"passages":[{"from":1,"to":4,"html":"Premier"},{"from":10,"to":12,"html":"<p>l&#x27;exemple</p><p><i>test</i></p>"}]}"#.utf8))
+    precondition(entry.first == 10 && entry.last == 12 && entry.text == "l'exemple\n\ntest")
+    let ar = TafsirRequest(chapter:71,verse:11,edition:.saadi)
+    let json = Data(#"{"tafsir":{"resource_id":91,"verses":{"71:11":{"id":5430}},"text":"<span>نص</span>"}}"#.utf8)
+    let text = try ar.decode(json)
+    precondition(text.text == "نص")
+    precondition((try? TafsirRequest(chapter:71,verse:11,edition:.kathir).decode(json)) == nil)
+    precondition((try? TafsirRequest(chapter:71,verse:12,edition:.saadi).decode(json)) == nil)
+    precondition((try? fr.decode(Data(#"{"surah":70,"passages":[{"from":11,"to":11,"html":"test"}]}"#.utf8))) == nil)
+}
+print("OK — navigation par verset, persistance, changement de sourate et tafsir français et arabe.")
+
+do {
+    let source = URL(fileURLWithPath:"Bayan/Corpus/saadi-fr.json")
+    let sections = try JSONDecoder().decode([TafsirRequest.KutubSection].self,from:Data(contentsOf:source))
+    let fixture = Data(#"<div class="book-translation-markdown prose" data-v-test><p>Un &amp; deux</p><p>Trois</p></div><div>Menu</div>"#.utf8)
+    let parsed = try TafsirRequest.kutubText(fixture)
+    precondition(parsed == "Un & deux\n\nTrois")
+    precondition((try? TafsirRequest.kutubText(Data("<p>Menu</p>".utf8))) == nil)
+    precondition(sections.first(where: { $0.covers(71,11) })?.page == 2023)
+    precondition(sections.first(where: { $0.covers(111,3) })?.page == 2136)
+    var words = 0
+    for chapter in corpus.chapters {
+        let reading = try corpus.read(chapter.id)
+        let pages = sections.filter { $0.chapter == chapter.id }
+        for verse in reading.verses {
+            if verse.id > 0 {
+                precondition(pages.filter { $0.covers(chapter.id,verse.id) }.count == 1)
+                words += verse.words.count
+            }
+            for i in verse.words.indices {
+                let p = Position(chapter:chapter.id,verse:verse.id,index:i)
+                let span = corpus.frenchRange(at:p,in:verse)!
+                let range = Range(span,in:verse.meaning)!
+                let phrase = String(verse.meaning[range])
+                precondition(!phrase.isEmpty)
+                if p.id == "111:3:4" { precondition(phrase == "de flammes") }
+                if p.id == "73:2:4" { precondition(phrase == "une petite partie") }
+                if p.id == "1:6:2" { precondition(phrase == "chemin") }
+                if p.id == "1:6:3" { precondition(phrase == "droit") }
+                if p.verse == 0 && p.index == 0 { precondition(phrase == "Au nom") }
+            }
+        }
+    }
+    precondition(words == 77432)
+}
+print("OK — index As-Sa’di français, extraction et 77 432 plages du texte français.")
+
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let file = dir.appendingPathComponent("071.json")
+    let fixture = Data(#"{"surah":71,"intro":{"html":"<p>Introduction</p>"},"passages":[{"from":10,"to":12,"html":"<p>Passage</p>"}]}"#.utf8)
+    try fixture.write(to:file)
+    for n in 10...12 {
+        let local = try TafsirRequest(chapter:71,verse:n,edition:.french).bundled(in:dir)
+        precondition(local?.text == "Passage" && local?.introduction == "Introduction")
+        precondition(local?.first == 10 && local?.last == 12)
+    }
+    let arabic = try TafsirRequest(chapter:71,verse:11,edition:.saadi).bundled(in:dir)
+    precondition(arabic == nil)
+    try Data("{}".utf8).write(to:file)
+    precondition((try? TafsirRequest(chapter:71,verse:11,edition:.french).bundled(in:dir)) == nil)
+}
+print("OK — tafsir français local, introduction, plages de versets, séparation des éditions et fichier invalide.")
+
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let file = dir.appendingPathComponent("071.deflate")
+    // Même format que le paquet local, avec un texte de test.
+    let sample = Data(base64Encoded:"bAAAAA3LQQrCQAxG4avIvx4aWwQhe08hLqYlbaXVlCQDQumBPIcXc1Zv870drsUGAWOO2JyJlhKlb55Ko1GvutClQ4IXyzP42iZs2T1P4uD7jpBP1Pn2Dvt95bTqkFepfjR9gdtzQmhtdzyOPw==")!
+    try sample.write(to:file)
+    let request = TafsirRequest(chapter:71,verse:11,edition:.saadiFrench)
+    for n in 10...12 {
+        let local = try TafsirRequest(chapter:71,verse:n,edition:.saadiFrench).bundled(in:dir)
+        precondition(local?.text == "Entrée locale" && local?.first == 10 && local?.last == 12)
+    }
+    precondition((try? TafsirRequest(chapter:71,verse:13,edition:.saadiFrench).bundled(in:dir)) == nil)
+    try sample.write(to:dir.appendingPathComponent("072.deflate"))
+    precondition((try? TafsirRequest(chapter:72,verse:11,edition:.saadiFrench).bundled(in:dir)) == nil)
+    for invalid in [Data(),Data(sample.prefix(12)),Data([255,255,255,255,0])] {
+        try invalid.write(to:file)
+        precondition((try? request.bundled(in:dir)) == nil)
+    }
+}
+print("OK — As-Sa’di français hors connexion, décodage DEFLATE, bornes et données invalides.")
+
+for (edition, folder) in [(TafsirEdition.french,"TafsirFR"),(.saadiFrench,"SaadiFR")] {
+    let directory = URL(fileURLWithPath:"Bayan/Corpus/\(folder)",isDirectory:true)
+    guard FileManager.default.fileExists(atPath:directory.path) else { continue }
+    var covered = 0
+    for chapter in corpus.chapters {
+        var next = 1
+        while next <= chapter.count {
+            let item = try TafsirRequest(chapter:chapter.id,verse:next,edition:edition).bundled(in:directory)!
+            precondition(item.first == next && item.last >= next && item.last <= chapter.count && !item.text.isEmpty)
+            covered += item.last - item.first + 1
+            next = item.last + 1
+        }
+    }
+    precondition(covered == 6236)
+    print("OK — les 6 236 versets disposent du tafsir embarqué \(edition.title).")
+}

@@ -1,0 +1,49 @@
+name: IPA iPhone non signé
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Récupérer le projet
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assembler le Moushaf 1421H
+        run: sh Outils/assembler.sh
+      - name: Compiler Lafzya en Release pour iPhone
+        run: |
+          echo '08eaf9325ac8f476d007f236756baae3f5b08bb8e81aa6a6617000c14e150996  Bayan/Corpus/Moushaf1421.pdf' | shasum -a 256 -c -
+          xcodebuild -project Bayan.xcodeproj -scheme Bayan -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Contrôler et empaqueter le binaire arm64
+        run: |
+          app="$RUNNER_TEMP/Build/Build/Products/Release-iphoneos/Lafzya.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$app/Info.plist")" = iphoneos
+          xcrun lipo "$app/Lafzya" -verify_arch arm64
+          test -x "$app/Lafzya"
+          test -s "$app/Corpus/recherche.sqlite"
+          test -s "$app/Corpus/learning.json"
+          test -x "$app/PlugIns/LafzyaWidget.appex/LafzyaWidget"
+          test -s "$app/Corpus/Voice/tilawa-v3-lite-c16-l256-int8@1/model.onnx"
+          cd "$RUNNER_TEMP"
+          mkdir Payload
+          ditto "$app" Payload/Lafzya.app
+          /usr/bin/zip -qry Lafzya.ipa Payload
+          unzip -tq Lafzya.ipa
+          shasum -a 256 Lafzya.ipa
+      - name: Conserver l’IPA à signer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lafzya-IPA-non-signe
+          path: ${{ runner.temp }}/Lafzya.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

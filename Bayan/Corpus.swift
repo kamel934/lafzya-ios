@@ -1,0 +1,311 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+struct Chapter: Codable, Identifiable {
+    let id: Int
+    let name: String
+    let arabic: String
+    let title: String
+    let count: Int
+    let basmala: Bool
+
+    func matches(_ query: String) -> Bool {
+        let term = query.filter { $0.isLetter || $0.isNumber }
+        if term.isEmpty { return true }
+        if let n = Int(term) { return n == id }
+        return [name, arabic, title].contains {
+            $0.filter { $0.isLetter }.localizedStandardContains(term)
+        }
+    }
+}
+
+struct Verse: Codable, Identifiable {
+    let id: Int
+    let meaning: String
+    let words: [Word]
+    var title: String { id == 0 ? "Basmala" : "Verset \(id)" }
+}
+
+struct Word: Codable {
+    let arabic: String
+    let french: String
+    let spans: [Span]
+    let supplement: Bool
+}
+
+struct Span: Codable {
+    let start: Int
+    let end: Int
+    let rule: Rule
+}
+
+enum Rule: String, Codable, CaseIterable {
+    case ham_wasl, slnt, laam_shamsiyah
+    case madda_normal, madda_permissible, madda_necessary
+    case madda_obligatory_mottasel, madda_obligatory_monfasel
+    case ghunnah, idgham_ghunnah, idgham_wo_ghunnah, idgham_shafawi
+    case idgham_mutajanisayn, idgham_mutaqaribayn, ikhafa, ikhafa_shafawi, iqlab, qalaqah
+}
+
+enum Highlight: String, CaseIterable {
+    case heavy = "Prononciation emphatique (tafkhim)"
+    case echo = "Rebond (qalqala)"
+    case nasal = "Ghounna, ikhfā’, iqlāb et fusion avec nasalisation"
+    case quiet = "Lettres muettes et assimilations sans nasalisation"
+    case short = "Allongement naturel"
+    case flexible = "Allongement permis"
+    case obligatory = "Allongement obligatoire"
+    case necessary = "Allongement nécessaire"
+
+    var colors: (key: String, day: Int, night: Int) {
+        switch self {
+        case .heavy: return ("Tafkhim", 0x006694, 0x0088C7)
+        case .echo: return ("Qalqalah", 0x00ADEF, 0x56CFFF)
+        case .nasal: return ("Ghunna", 0x00A650, 0x0CBF71)
+        case .quiet: return ("Silent", 0xB4B4B4, 0xB4B4B4)
+        case .short: return ("Madd2", 0xC38A08, 0xC38A08)
+        case .flexible: return ("Madd4", 0xF47216, 0xF47216)
+        case .obligatory: return ("Madd5", 0xEC008C, 0xFF3FAE)
+        case .necessary: return ("Madd6", 0x8C0000, 0xBF0000)
+        }
+    }
+}
+
+extension Rule {
+    var highlight: Highlight {
+        switch self {
+        case .ham_wasl, .slnt, .laam_shamsiyah, .idgham_wo_ghunnah,
+             .idgham_mutajanisayn, .idgham_mutaqaribayn: return .quiet
+        case .madda_normal: return .short
+        case .madda_permissible: return .flexible
+        case .madda_obligatory_mottasel, .madda_obligatory_monfasel: return .obligatory
+        case .madda_necessary: return .necessary
+        case .ghunnah, .ikhafa, .ikhafa_shafawi, .idgham_ghunnah, .idgham_shafawi, .iqlab: return .nasal
+        case .qalaqah: return .echo
+        }
+    }
+}
+
+struct Position: Hashable, Codable, Identifiable {
+    let chapter: Int
+    let verse: Int
+    let index: Int
+    var id: String { "\(chapter):\(verse):\(index + 1)" }
+    static let start = Position(chapter: 1, verse: 1, index: 0)
+}
+
+struct Reading {
+    let chapter: Chapter
+    let verses: [Verse]
+    private let offsets: [Int]
+    let wordCount: Int
+
+    init(chapter: Chapter, verses: [Verse]) {
+        self.chapter = chapter
+        self.verses = verses
+        var count = 0
+        offsets = verses.map { verse in
+            defer { count += verse.words.count }
+            return count
+        }
+        wordCount = count
+    }
+
+    var first: Position { position(at: 0) }
+    var last: Position { position(at: wordCount - 1) }
+
+    func verse(_ id: Int) -> Verse { verses[id - verses[0].id] }
+
+    func contains(_ p: Position) -> Bool {
+        p.chapter == chapter.id && p.verse >= verses[0].id && p.verse <= chapter.count
+            && verse(p.verse).words.indices.contains(p.index)
+    }
+
+    func distance(_ p: Position) -> Int { offsets[p.verse - verses[0].id] + p.index }
+
+    func position(at offset: Int) -> Position {
+        let value = min(max(offset, 0), wordCount - 1)
+        let slot = offsets.lastIndex(where: { $0 <= value }) ?? 0
+        return Position(chapter: chapter.id, verse: verses[slot].id, index: value - offsets[slot])
+    }
+}
+
+enum Edition: Int, CaseIterable {
+    case madani1441 = 1441, madani1421 = 1421, madani1405 = 1405
+    var title: String { "Médine \(rawValue)H" }
+}
+
+struct Partitions: Decodable {
+    let juz: [Int]
+    let hizb: [Int]
+    func startOfHizb(_ number: Int) -> Position? {
+        guard number > 0, number <= hizb.count else { return nil }
+        let key = hizb[number - 1]
+        return Position(chapter: key / 1000, verse: key % 1000, index: 0)
+    }
+
+    func numbers(at p: Position) -> (juz: Int, hizb: Int) {
+        let key = p.chapter * 1000 + max(1, p.verse)
+        return (juz.prefix { $0 <= key }.count, hizb.prefix { $0 <= key }.count)
+    }
+}
+
+struct Corpus {
+    let chapters: [Chapter]
+    private(set) var mushaf: Mushaf
+    let partitions: Partitions
+    let echoes: [String: [Echo]]
+    private let directory: URL
+    private let opening: Verse
+    private let frenchRanges: [String:[Int]]
+
+    // Les plages suivent le texte français de chaque verset, en unités UTF-16
+    // comme TextKit. Les basmalas liminaires reprennent le texte de 1:1.
+    func frenchRange(at p: Position, in verse: Verse) -> NSRange? {
+        let key = p.verse == 0 ? "1:1" : "\(p.chapter):\(p.verse)"
+        guard p.verse == verse.id, verse.words.indices.contains(p.index),
+              let entries = frenchRanges[key], entries.count == verse.words.count * 2 else { return nil }
+        let start = entries[p.index * 2], length = entries[p.index * 2 + 1]
+        guard start >= 0, length > 0, length <= verse.meaning.utf16.count - start else { return nil }
+        return NSRange(location:start, length:length)
+    }
+
+    init(directory: URL) throws {
+        self.directory = directory
+        mushaf = try Mushaf(directory: directory)
+        let decoder = JSONDecoder()
+        frenchRanges = try decoder.decode([String:[Int]].self, from: Data(contentsOf: directory.appendingPathComponent("alignement-fr.json")))
+        partitions = try decoder.decode(Partitions.self, from: Data(contentsOf: directory.appendingPathComponent("partitions.json")))
+        echoes = try decoder.decode([String: [Echo]].self, from: Data(contentsOf: directory.appendingPathComponent("echos.json")))
+        let list = try decoder.decode([Chapter].self, from: Data(contentsOf: directory.appendingPathComponent("index.json")))
+        guard list.map(\.id) == Array(1...114) else { throw CocoaError(.fileReadCorruptFile) }
+        chapters = list
+        let first = try decoder.decode([Verse].self, from: Data(contentsOf: directory.appendingPathComponent("001.json")))
+        guard let verse = first.first, verse.words.count == 4 else { throw CocoaError(.fileReadCorruptFile) }
+        opening = Verse(id: 0, meaning: verse.meaning, words: verse.words)
+    }
+
+    mutating func change(to edition: Edition) throws {
+        if mushaf.edition != edition { mushaf = try Mushaf(directory: directory, edition: edition) }
+    }
+
+    func read(_ id: Int) throws -> Reading {
+        guard id > 0 && id <= chapters.count else { throw CocoaError(.fileReadCorruptFile) }
+        let info = chapters[id - 1]
+        let file = directory.appendingPathComponent(String(format: "%03d.json", id))
+        var verses = try JSONDecoder().decode([Verse].self, from: Data(contentsOf: file))
+        guard verses.count == info.count, !verses.isEmpty,
+              verses.enumerated().allSatisfy({ $0.element.id == $0.offset + 1 && !$0.element.words.isEmpty })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        if info.basmala { verses.insert(opening, at: 0) }
+        return Reading(chapter: info, verses: verses)
+    }
+}
+
+struct SavedWord: Codable, Identifiable {
+    let position: Position
+    let arabic: String
+    let french: String
+    var id: String { position.id }
+}
+
+
+struct WordRegion: Decodable {
+    let position: Position
+    let row: Int
+    let left: CGFloat
+    let right: CGFloat
+
+    init(from decoder: Decoder) throws {
+        var values = try decoder.unkeyedContainer()
+        position = Position(chapter: try values.decode(Int.self), verse: try values.decode(Int.self),
+                            index: try values.decode(Int.self))
+        row = try values.decode(Int.self)
+        left = try values.decode(CGFloat.self)
+        right = try values.decode(CGFloat.self)
+        guard values.isAtEnd, (1...15).contains(row), left > 0, right < 450, left < right else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    // Repère en points dans la page 450 × 740, origine en haut à gauche.
+    func rect(page: Int) -> CGRect {
+        let center = CGFloat(row * 46 + (page <= 2 ? 161 : 0))
+        return CGRect(x: left, y: center - 20, width: right - left, height: 40)
+    }
+}
+
+struct Mushaf {
+    static let size = CGSize(width: 450, height: 740)
+
+    // Fenêtre de lecture, en coordonnées PDF depuis le coin supérieur gauche.
+    // Les pages d'ouverture sont centrées. Un signe de la page 158 atteint x = 4.
+    // Le cadrage est indépendant de la visibilité des commandes.
+    static func window(page: Int) -> CGRect {
+        if page <= 2 { return CGRect(x: 53, y: 180, width: 345, height: 374) }
+        let left: CGFloat = page == 158 ? 0 : 6
+        return CGRect(x: left, y: 17, width: 449 - left, height: 703)
+    }
+
+    static func fit(page: Int, available: CGSize) -> CGFloat {
+        let crop = window(page: page)
+        return min(available.width / crop.width, available.height / crop.height)
+    }
+      // Les 604 pages de nuit ont les mêmes tracés avec des couleurs adaptées à l’inversion.
+    static func sheet(page: Int, tajwid: Bool, night: Bool) -> Int {
+        page + (tajwid && night ? 604 : 0)
+    }
+
+    let edition: Edition
+    let pdf: URL
+    let tajwidPDF: URL
+    let pages: [[WordRegion]]
+    private let lookup: [Position: Int]
+
+    func sheetNumber(page: Int, tajwid: Bool, night: Bool) -> Int {
+        let base = Self.sheet(page: page, tajwid: tajwid, night: night)
+        return base + (tajwid && edition != .madani1405 ? 604 : 0)
+    }
+
+    init(directory: URL, edition: Edition = .madani1441) throws {
+        self.edition = edition
+        pdf = directory.appendingPathComponent("Moushaf\(edition.rawValue).pdf")
+        tajwidPDF = edition == .madani1405 ? directory.appendingPathComponent("Tajwid1405.pdf") : pdf
+        let data = try Data(contentsOf: directory.appendingPathComponent("pages\(edition.rawValue).json"))
+        let pages = try JSONDecoder().decode([[WordRegion]].self, from: data)
+        var numbers: [Position: Int] = [:]
+        for (index, regions) in pages.enumerated() {
+            for region in regions {
+                guard numbers.updateValue(index + 1, forKey: region.position) == nil
+                else { throw CocoaError(.fileReadCorruptFile) }
+            }
+        }
+        guard FileManager.default.fileExists(atPath: pdf.path),
+              FileManager.default.fileExists(atPath: tajwidPDF.path),
+              pages.count == 604, pages.allSatisfy({ !$0.isEmpty }), numbers.count == 77880
+        else { throw CocoaError(.fileReadCorruptFile) }
+        self.pages = pages
+        lookup = numbers
+    }
+
+    func page(of position: Position) -> Int? { lookup[position] }
+
+    func hit(_ point: CGPoint, on number: Int) -> Position? {
+        guard (1...pages.count).contains(number) else { return nil }
+        // Un petit espace entre deux glyphes va au mot le plus proche, jamais à une autre ligne.
+        var closest: Position?
+        var best: CGFloat = 7
+        for region in pages[number - 1] {
+            let frame = region.rect(page: number)
+            guard abs(frame.midY - point.y) < 23 else { continue }
+            let distance = max(0, max(frame.minX - point.x, point.x - frame.maxX))
+            if distance < best {
+                best = distance
+                closest = region.position
+            }
+        }
+        return closest
+    }
+}
