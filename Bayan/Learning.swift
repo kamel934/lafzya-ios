@@ -174,19 +174,38 @@ struct Timings: Decodable {
         return result
     }
 
-    func beginCards(_ new: [Position]) {
+    func beginCards(_ new: [Position], deck: [Position]? = nil) {
         previous = nil
         var used = Set<Int>()
         var free = allowance
-        state.session = (due + session + new).filter { p in
+        let allowed = deck.map { Dictionary($0.map { (term($0),$0) },uniquingKeysWith:{ a,_ in a }) }
+        let other = session.filter { allowed != nil && allowed?[term($0)] == nil }
+        let queue = (due + session + new).compactMap { p -> Position? in
+            if let allowed { return allowed[term(p)] }
+            return p
+        }
+        state.session = queue.filter { p in
             let k = term(p)
             guard used.insert(k).inserted else { return false }
             if state.cards[k] != nil { return true }
             guard free > 0 else { return false }
             free -= 1
             return true
-        }
+        } + other
         persist()
+    }
+
+    func frequency(_ p:Position) -> Int { groups[term(p)]?.count ?? 1 }
+
+    enum Phase: String, CaseIterable {
+        case fresh = "Nouvelles", learning = "En cours", review = "À revoir", scheduled = "Planifiées", solid = "Acquises"
+    }
+    func phase(_ p:Position,now:Date = Date()) -> Phase {
+        let k = term(p)
+        guard let card = state.cards[k] else { return .fresh }
+        if card.due <= now { return .review }
+        if session.contains(where:{ term($0) == k }) { return .learning }
+        return solid(k) ? .solid : .scheduled
     }
 
     func undo() {

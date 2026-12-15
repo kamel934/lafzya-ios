@@ -33,6 +33,13 @@ struct WordCardsHome: View {
     @State private var answer = false
     @State private var options = false
     @State private var started = false
+    @State private var deck = [Position]()
+    @State private var selected = Set<Int>()
+    @State private var deckTitle = "Mes cartes"
+    @State private var browser = false
+    @State private var chapter = 1
+    @State private var filter = Learning.Phase.fresh
+    private var queue:[Position] { words.session.filter { selected.contains(words.term($0)) } }
     private var words: Learning { reader.learning }
     private var palette: Palette { Palette(night:reader.night) }
 
@@ -50,35 +57,143 @@ struct WordCardsHome: View {
                     Stepper("\(words.limit) nouveaux mots par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0; prepare() }),in:1...30)
                     Text("Les révisions arrivent en premier, puis les mots fréquents de tes acquis et de ton programme.").font(.footnote)
                 }
+                if started {
                 HStack {
-                    Text("\(words.knownCount) maîtrisés · \(words.session.count) à faire").font(.subheadline)
+                    Button { started = false; answer = false } label: { Label("Paquets",systemImage:"chevron.left") }
+                    Spacer()
+                    Text("\(queue.count) restantes").font(.subheadline)
                     Spacer()
                     Button { words.undo(); answer = false } label: {
                         Label("Annuler",systemImage:"arrow.uturn.backward").font(.caption.bold()).frame(minHeight:44)
                     }.disabled(!words.canUndo)
                 }
                 if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").foregroundStyle(.red) }
-                if started {
-                    TimelineView(.periodic(from:.now,by:1)) { context in
-                        content(at:context.date)
-                    }
+                TimelineView(.periodic(from:.now,by:1)) { context in
+                    content(at:context.date)
                 }
+                } else { library }
             }.padding(18)
         }
-        .onAppear { prepare() }
+        .onAppear { if !started { chapter = reader.position.chapter } }
+        .sheet(isPresented:$browser) { cardBrowser }
+    }
+
+    private var library: some View {
+        let known = reader.study.memorized
+        let planned = Set(reader.course.keys)
+        let all = known.union(planned)
+        let ch = reader.corpus.chapters[chapter-1]
+        return VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:4) {
+                counter(words.allowance,"Nouvelles",Palette.apricot)
+                counter(words.session.filter { words.phase($0) == .learning }.count,"En cours",Color.white)
+                counter(words.due.count,"À revoir",Palette.apricot)
+            }.padding(.vertical,20).foregroundStyle(Color.white)
+                .background(Palette.mulberry,in:RoundedRectangle(cornerRadius:20))
+            Text("Mes paquets").font(.system(.title2,design:.serif).bold())
+            if !all.isEmpty { pack("Séance du jour","bolt.fill",keys:all) }
+            if !planned.isEmpty { pack("Mon programme","calendar",keys:planned) }
+            if !known.isEmpty { pack("Mes acquis","brain.head.profile",keys:known) }
+            if !words.due.isEmpty {
+                Button { open("À revoir",positions:words.due) } label: {
+                    Label("Toutes mes révisions · \(words.due.count)",systemImage:"clock.arrow.circlepath")
+                }
+            }
+            HStack {
+                Text("Par sourate").font(.headline)
+                Spacer()
+                ChapterMenu(reader:reader,chapter:$chapter).labelsHidden()
+            }
+            pack(ch.name,"book",keys:Set((1...ch.count).map { Study.key(ch.id,$0) }))
+            Text("\(words.knownCount) mots acquis · \(Int(words.coverage*100)) % des occurrences du Coran")
+                .font(.footnote).foregroundStyle(palette.muted)
+            Text("Les mots fréquents passent en premier. Une carte commune à deux paquets conserve sa date de révision.")
+                .font(.footnote).foregroundStyle(palette.muted)
+        }
+    }
+
+    private func counter(_ value:Int,_ label:String,_ color:Color) -> some View {
+        VStack {
+            Text("\(value)").font(.title.bold()).foregroundStyle(color)
+            Text(label).font(.caption.bold())
+        }.frame(maxWidth:.infinity)
+    }
+
+    private func pack(_ title:String,_ symbol:String,keys:Set<Int>) -> some View {
+        HStack {
+            Button {
+                open(title,positions:reader.vocabulary(for:keys,limit:Int.max))
+            } label: {
+                HStack(spacing:12) {
+                    Image(systemName:symbol).foregroundStyle(palette.berry).frame(width:32)
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(title).font(.headline)
+                        Text("\(keys.count) versets").font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Spacer()
+                    Image(systemName:"play.circle.fill").font(.title2)
+                }.contentShape(Rectangle()).frame(minHeight:52)
+            }
+            Divider().frame(height:30)
+            Button {
+                deckTitle = title
+                deck = reader.vocabulary(for:keys,limit:Int.max)
+                browser = true
+            } label: { Image(systemName:"list.bullet").frame(width:44,height:44) }
+                .accessibilityLabel("Explorer les cartes de \(title)")
+        }.buttonStyle(.plain).padding(10).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
+    }
+
+    private var cardBrowser:some View {
+        NavigationStack {
+            List {
+                Picker("Classement",selection:$filter) {
+                    ForEach(Learning.Phase.allCases,id:\.self) { state in
+                        Text(state.rawValue).tag(state)
+                    }
+                }
+                let cards = deck.filter { words.phase($0) == filter }
+                Section("\(cards.count) cartes") {
+                    ForEach(cards) { p in
+                        if let book = try? reader.corpus.read(p.chapter) {
+                            let word = book.verse(p.verse).words[p.index]
+                            HStack {
+                                VStack(alignment:.leading) {
+                                    Text(word.french)
+                                    Text("\(book.chapter.name) · \(p.verse) · \(words.frequency(p)) occurrences").font(.caption).foregroundStyle(.secondary)
+                                    if let due = words.nextDate(p) { Text(due,style:.relative).font(.caption) }
+                                }
+                                Spacer()
+                                Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:28))
+                            }
+                        }
+                    }
+                }
+            }.navigationTitle(deckTitle).navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Fermer") { browser = false } }
+        }
+    }
+
+    private func open(_ title:String,positions:[Position]) {
+        deckTitle = title
+        deck = positions
+        selected = Set(positions.map { words.term($0) })
+        prepare()
     }
 
     private func prepare() {
-        let eligible = reader.study.memorized.union(reader.course.keys)
-        let priority = words.newCards(eligible:eligible)
-        let candidates = reader.vocabulary(for:eligible.isEmpty ? [reader.position.key] : eligible,limit:500)
-        words.beginCards(priority + candidates.filter { words.nextDate($0) == nil })
+        guard !deck.isEmpty else { return }
+        let new = deck.filter { words.nextDate($0) == nil }.sorted {
+            let a = words.frequency($0), b = words.frequency($1)
+            return a == b ? $0.order < $1.order : a > b
+        }
+        words.beginCards(Array(new.prefix(words.allowance)),deck:deck)
         answer = false
         started = true
     }
 
     @ViewBuilder private func content(at now:Date) -> some View {
-        if let position = words.session.first(where:{ (words.nextDate($0) ?? .distantPast) <= now }),
+        if let position = queue.first(where:{ (words.nextDate($0) ?? .distantPast) <= now }),
            let book = try? reader.corpus.read(position.chapter), book.contains(position) {
             let verse = book.verse(position.verse)
             let word = verse.words[position.index]
@@ -121,7 +236,7 @@ struct WordCardsHome: View {
                         .foregroundStyle(Color.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:16))
                 }
             }
-        } else if let date = words.session.compactMap({ words.nextDate($0) }).min(), date > now {
+        } else if let date = queue.compactMap({ words.nextDate($0) }).min(), date > now {
             Label("Prochaine carte",systemImage:"timer")
             Text(date,style:.timer).font(.title2.monospacedDigit())
         } else {
