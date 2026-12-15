@@ -137,6 +137,13 @@ import AVFAudio
             if args.contains("-Muzzammil") {
                 reader.open(73, at: Position(chapter: 73, verse: 2, index: 3))
             }
+            if args.contains("-Exemple") {
+                var demo = Curriculum()
+                demo.unit = .verses
+                let known = Set((1...6).map { Study.key(114,$0) })
+                reader.study.replaceKnown(known)
+                reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[])
+            }
             if args.contains("-Modes") { choices = true }
             else if args.contains("-Programme") { reader.panel = .program }
             else if args.contains("-Quiz") { reader.panel = .quiz }

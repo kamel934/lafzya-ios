@@ -13,7 +13,9 @@ struct ReaderDock: View {
     let translating: Bool
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
     @State private var settings = false
-    @State private var first = 1, last = 1, loops = 1
+    @State private var first = 1
+    @State private var last = 1
+    @State private var loops = 1
     private var simple: Bool { !translating && !reader.study.masked && voice.state.status == nil }
     private var palette: Palette { Palette(night:reader.night) }
     private var running: Bool { voice.active || speaker.active }

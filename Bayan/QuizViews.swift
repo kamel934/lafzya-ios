@@ -45,6 +45,17 @@ struct QuizView: View {
                 saved = reader.position
                 wasMasked = reader.study.masked
                 quiz.prepare([])
+                #if DEBUG && targetEnvironment(simulator)
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-Manche") {
+                    let ps = reader.corpus.mushaf.pages[602].map(\.position).filter { $0.chapter == 111 && $0.verse >= 3 }
+                    config.lines = 2
+                    quiz.prepare([Question(words:ps,cue:2)])
+                    quiz.spoken = Set(ps.prefix(4))
+                    paused = true
+                }
+                if args.contains("-Parametres") { customizing = true }
+                #endif
                 if let old = try? JSONDecoder().decode(QuizConfig.self,from:stored) { config = old }
             }
         }
@@ -305,17 +316,17 @@ struct QuizView: View {
                 if countdown > 0 {
                     Spacer()
                     Text("Prêt à réciter ?").font(.title2.bold()).frame(maxWidth:.infinity)
-                    Text("\(countdown)").font(.system(size:94,weight:.bold,design:.rounded))
-                        .frame(maxWidth:.infinity).contentTransition(.numericText())
+                    ZStack {
+                        Circle().stroke(Palette.apricot.opacity(0.3),lineWidth:10)
+                        Circle().trim(from:0,to:CGFloat(countdown)/3)
+                            .stroke(Palette.guava,style:StrokeStyle(lineWidth:10,lineCap:.round))
+                            .rotationEffect(.degrees(-90)).animation(.linear(duration:0.9),value:countdown)
+                        Text("\(countdown)").font(.system(size:78,weight:.bold,design:.rounded))
+                            .contentTransition(.numericText())
+                    }.frame(height:170).frame(maxWidth:.infinity)
                     Spacer()
                 } else {
-                    ScrollView {
-                        Text(revealed(q)).font(.custom(Typeface.hafs,fixedSize:32)).lineSpacing(10)
-                            .frame(maxWidth:.infinity,alignment:.trailing)
-                        ForEach(0..<config.lines,id:\.self) { _ in
-                            RoundedRectangle(cornerRadius:8).fill(palette.muted.opacity(0.11)).frame(height:34).padding(.top,10)
-                        }
-                    }
+                    passage(q)
                     Text("\(reader.corpus.chapters[q.start.chapter-1].name) · Verset \(q.start.verse)").font(.headline)
                 }
             }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -323,7 +334,7 @@ struct QuizView: View {
                 .background(RoundedRectangle(cornerRadius:26).fill(Palette.guava.opacity(0.13)).padding(.horizontal,12).offset(y:-8))
             HStack {
                 Button("Arrêter") {
-                    if countdown == 0 { finish(); return }
+                    if countdown == 0 && (voice.active || !quiz.spoken.isEmpty || !quiz.results.isEmpty) { finish(); return }
                     quitting = true
                     if voice.active { voice.stop() }
                     else { restore(); reader.panel = nil }
@@ -344,10 +355,33 @@ struct QuizView: View {
         }.padding(20)
     }
 
-    private func revealed(_ q:Question) -> String {
-        guard let book = try? reader.corpus.read(q.start.chapter) else { return "" }
-        let shown = quiz.spoken.union(reader.study.spoken).union(q.words.prefix(q.cue))
-        return q.words.filter(shown.contains).map { book.verse($0.verse).words[$0.index].arabic }.joined(separator:" ")
+    private func passage(_ q:Question) -> some View {
+        let spoken = quiz.spoken.union(reader.study.spoken)
+        let visible = spoken.union(q.words.prefix(q.cue))
+        let words = q.words.filter(visible.contains)
+        let remaining = max(0,q.words.count - words.count)
+        let lines = Int(ceil(Double(remaining) * Double(config.lines) / Double(q.words.count)))
+        let active = words.last(where:spoken.contains)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                if let book = try? reader.corpus.read(q.start.chapter) {
+                    let text = words.reduce(Text("")) { fragment,p in
+                        let value = book.verse(p.verse).words[p.index].arabic
+                        return fragment + Text(value + " ").foregroundColor(p == active ? palette.berry : palette.accent)
+                    }
+                    text.font(.custom(Typeface.hafs,fixedSize:32)).lineSpacing(10)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth:.infinity,alignment:.trailing)
+                }
+                Color.clear.frame(height:1).id("cursor")
+                ForEach(0..<lines,id:\.self) { i in
+                    RoundedRectangle(cornerRadius:8).fill(palette.muted.opacity(0.11))
+                        .frame(height:34).padding(.leading,i == lines-1 ? 56 : 0).padding(.top,10)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onChange(of:active) { _,_ in proxy.scrollTo("cursor",anchor:.bottom) }
+        }.id(q.id)
     }
 
     private var report: some View {

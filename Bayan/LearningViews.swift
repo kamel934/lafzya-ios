@@ -74,7 +74,15 @@ struct WordCardsHome: View {
                 } else { library }
             }.padding(18)
         }
-        .onAppear { if !started { chapter = reader.position.chapter } }
+        .onAppear {
+            if !started { chapter = reader.position.chapter }
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-Carte") {
+                open("Séance du jour",positions:reader.vocabulary(for:[111003,111004]))
+                answer = true
+            }
+            #endif
+        }
         .sheet(isPresented:$browser) { cardBrowser }
     }
 

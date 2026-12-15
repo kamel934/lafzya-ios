@@ -1,22 +1,5 @@
 import SwiftUI
 
-struct Elsewhere: View {
-    let reader: Reader
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                Text(reader.word.arabic).font(.custom(Typeface.hafs, fixedSize: 36))
-                Text(reader.word.french).font(.system(.title3, design: .serif))
-                Text("Ici · \(reader.reading.chapter.name) \(reader.position.verse)")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(reader.verse.meaning).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-                LexicalResults(reader: reader, query: reader.word.arabic, concordance: true)
-            }.padding()
-        }.navigationTitle("Ce mot ailleurs")
-    }
-}
-
 struct LexicalResults: View {
     let reader: Reader
     let query: String

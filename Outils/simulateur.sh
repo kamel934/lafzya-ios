@@ -32,11 +32,11 @@ capture() {
     local name=$1
     shift
     xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@"
-    sleep 10
+    sleep 7
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
-capture Menu -PageTest -Accueil
+capture Menu -PageTest -Accueil -Exemple
 capture Fixe -PageTest -Fixe
 capture Modes -PageTest -Modes
 capture Plein -PageTest -Fixe -Plein
@@ -47,3 +47,6 @@ capture Programme -PageTest -Programme
 capture Cartes -PageTest -Cartes
 capture Test -PageTest -Quiz
 capture Journal -PageTest -Journal
+capture ReglagesTest -PageTest -Quiz -Parametres
+capture Manche -PageTest -Quiz -Manche
+capture Reponse -PageTest -Cartes -Carte

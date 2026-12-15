@@ -769,6 +769,29 @@ do {
         precondition(words.nextDate(card) == now.addingTimeInterval(60) && words.session.last == card)
         words.undo()
         precondition(words.nextDate(card) == nil && words.session.first == card)
+        let before = study.totals.completed, alerts = study.history.count, learned = study.memorized
+        study.begin(at:last,exam:true,temporary:true)
+        study.check(id:"private",state:"confirmed",at:last,kind:.wrong)
+        for i in asr.verse(1).words.indices {
+            study.follow(Position(chapter:103,verse:1,index:i),spanStart:nil,in:asr,timeMs:2000)
+        }
+        precondition(study.sessionErrors.count == 1 && study.errorMarks(show:true) == ErrorMarks())
+        precondition(!study.finishSession() && before == study.totals.completed)
+        precondition(study.history.count == alerts && study.memorized == learned)
+        words.beginCards([card],deck:[card])
+        precondition(words.phase(card) == .fresh)
+        words.grade(card,.again)
+        precondition(words.phase(card) == .learning && words.phase(card,now:Date().addingTimeInterval(61)) == .review)
+        words.undo()
+        config.wholeVerse = true
+        config.lines = 1
+        config.duration = .time
+        let simulated = config.questions(.chapters,reader:book)
+        precondition(simulated.allSatisfy { q in
+            let last = q.words.last!
+            return last.index == asr.verse(last.verse).words.count - 1
+        })
+        print("OK — test temporaire, fin de verset et classement des cartes.")
         print("OK — cycle, ordre, erreurs persistantes, manches, FSRS 7 et annulation.")
     }
     let fr = TafsirRequest(chapter:71,verse:11,edition:.french)

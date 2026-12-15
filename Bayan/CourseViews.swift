@@ -27,14 +27,14 @@ struct DayLesson: View {
             if let drill = reader.drill(from:key,through:key+count) {
                 NavigationLink {
                     List {
-                        Section(title) {
+                        Section {
                             Text(reader.description(of:Array(keys.prefix(count+1)))).font(.title2.bold())
                             Button {
                                 reader.open(drill.first.chapter,at:drill.first)
                                 reader.study.mask(false,at:drill.first)
                             } label: { Label("Lire le passage",systemImage:"book") }
                             Button { reader.launch(drill) } label: { Label("Réciter de mémoire",systemImage:"mic.fill") }
-                        } footer: {
+                        } header: { Text(title) } footer: {
                             Text("Chaque verset doit être récité en entier au micro, texte masqué. Les passages suivants restent dans la séance du jour.")
                         }
                     }.navigationTitle(title)
