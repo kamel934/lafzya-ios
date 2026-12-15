@@ -148,7 +148,7 @@ private struct CourseWizard: View {
     private var palette: Palette { Palette(night:reader.night) }
     private let prompts = ["Que connais-tu déjà ?","Quel est ton objectif ?","À quel rythme ?","Quels jours veux-tu apprendre ?"]
     private let notes = [
-        "Coche une sourate entière ou ouvre-la pour préciser les versets. Si tu débutes, continue sans sélection.",
+        "Coche une sourate ou touche son nom pour choisir des versets. Tu peux aussi continuer sans sélection.",
         "Choisis ce que tu veux apprendre. Les versets que tu connais resteront dans tes révisions.",
         "Choisis une quantité de texte par séance. Chaque leçon se termine à la fin d’un verset.",
         "Tes leçons et tes révisions seront réparties sur les jours sélectionnés."
@@ -187,10 +187,12 @@ private struct CourseWizard: View {
                     Capsule().fill(i <= step ? palette.berry : palette.muted.opacity(0.16)).frame(height:5)
                 }
             }.padding(.horizontal,18).padding(.vertical,10).accessibilityHidden(true)
+            if step == 0 {
+                questionTitle.padding(.horizontal,18).padding(.top,12).padding(.bottom,5)
+            }
             ScrollView {
                 VStack(alignment:.leading,spacing:15) {
-                    Text(prompts[step]).font(.system(.title,design:.serif).bold())
-                        .accessibilityAddTraits(.isHeader)
+                    if step != 0 { questionTitle }
                     Text(notes[step]).font(.subheadline).foregroundStyle(palette.muted)
                         .fixedSize(horizontal:false,vertical:true)
                     switch step {
@@ -199,8 +201,9 @@ private struct CourseWizard: View {
                     case 2: pace
                     default: rhythm
                     }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
-            }.id(step).scrollDismissesKeyboard(.immediately)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.horizontal,18).padding(.top,step == 0 ? 6 : 18).padding(.bottom,18)
+            }.defaultScrollAnchor(.top).id(step).scrollDismissesKeyboard(.immediately)
                 .transition(.opacity)
             StudyCommit(title:step == 3 ? (reader.course.settings == nil ? "Créer mon programme" : "Actualiser mon programme") : "Continuer",enabled:valid) {
                 if step < 3 { step += 1; return }
@@ -212,6 +215,12 @@ private struct CourseWizard: View {
         }
         .background(palette.canvas).foregroundStyle(palette.accent).tint(palette.berry)
         .animation(reduced ? nil : .easeInOut(duration:0.16),value:step)
+    }
+
+    private var questionTitle: some View {
+        Text(prompts[step]).font(.system(.title,design:.serif).bold())
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private var baseline: some View {
@@ -231,7 +240,7 @@ private struct CourseWizard: View {
         }.padding(.horizontal,14).frame(minHeight:48).background(palette.muted.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
         let chapters = reader.corpus.chapters.reversed().filter { query.isEmpty || $0.matches(query) }
         if chapters.isEmpty { Text("Aucune sourate trouvée.").foregroundStyle(palette.muted) }
-        LazyVStack(spacing:0) {
+        VStack(spacing:0) {
             ForEach(chapters) { ch in
                 knownRow(ch)
                 if chapters.last?.id != ch.id { Divider().padding(.leading,52) }

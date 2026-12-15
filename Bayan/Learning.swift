@@ -208,6 +208,64 @@ struct Timings: Decodable {
         return solid(k) ? .solid : .scheduled
     }
 
+    // Les paquets partagent les mêmes fiches. Le plafond de nouveautés est global.
+    struct DeckCount {
+        var fresh = 0, learning = 0, review = 0
+        var ready: Int { fresh + review }
+    }
+
+    func counts(_ positions:[Position], now:Date = Date()) -> DeckCount {
+        var result = DeckCount()
+        let pending = Set(session.map(term))
+        let cap = allowance
+        for p in positions {
+            let k = term(p)
+            if let card = state.cards[k] {
+                if card.due <= now { result.review += 1 }
+                else if pending.contains(k) { result.learning += 1 }
+            } else if result.fresh < cap { result.fresh += 1 }
+        }
+        return result
+    }
+
+    // Une position par mot, prise dans le passage sélectionné. L’index de page
+    // couvre aussi les mots sans groupe de fréquence dans learning.json.
+    func deck(in atlas:Mushaf, keys:Set<Int>) -> [Position] {
+        guard !keys.isEmpty else { return [] }
+        var used = Set<Int>(), result = [Position]()
+        for row in atlas.pages {
+            for region in row where keys.contains(region.position.key) {
+                let p = region.position
+                if p.verse > 0 && used.insert(term(p)).inserted { result.append(p) }
+            }
+        }
+        return result
+    }
+
+    func dailyDeck(_ priority:[Position], fallback:[Position]) -> [Position] {
+        var used = Set<Int>()
+        let extra = session.filter { nextDate($0) != nil }
+        return ((priority.isEmpty ? fallback : priority) + due + extra).filter { used.insert(term($0)).inserted }
+    }
+
+    func forecast(now:Date = Date(),calendar:Calendar = .current) -> [Int] {
+        let start = calendar.startOfDay(for:now)
+        var buckets = Array(repeating:0,count:7)
+        for card in state.cards.values {
+            let day = calendar.startOfDay(for:card.due)
+            let i = max(0,calendar.dateComponents([.day],from:start,to:day).day ?? 0)
+            if i < buckets.count { buckets[i] += 1 }
+        }
+        return buckets
+    }
+
+    var studiedToday:Int {
+        state.cards.values.filter { card in
+            guard let date = card.lastReview else { return false }
+            return Calendar.current.isDateInToday(date)
+        }.count
+    }
+
     func undo() {
         guard let old = previous else { return }
         state = old

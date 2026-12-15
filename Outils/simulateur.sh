@@ -45,8 +45,12 @@ capture Jours -PageTest -Programme -Question4
 capture Programme -PageTest -Programme -Exemple
 capture Ecoute -PageTest -Fixe -Ecoute
 capture Test -PageTest -Quiz
-capture Cartes -PageTest -Cartes
 capture Menu -PageTest -Accueil
+capture Recto -PageTest -Cartes -Recto
+capture Reponse -PageTest -Cartes -Carte
+capture Explorer -PageTest -Cartes -Explorer
+capture ReponseTest -PageTest -Quiz -Manche
+capture Cartes -PageTest -Cartes -DeckDemo
 if [[ "${CAPTURES_COMPLETES:-0}" == "1" ]]; then
 capture Fixe -PageTest -Fixe
 capture Modes -PageTest -Modes
@@ -55,5 +59,4 @@ capture Traduction -PageTest
 capture Masque -PageTest -Masque
 capture Journal -PageTest -Journal
 capture Manche -PageTest -Quiz -Manche
-capture Reponse -PageTest -Cartes -Carte
 fi

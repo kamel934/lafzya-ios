@@ -30,7 +30,6 @@ struct ExtrasSettings: View {
 
 struct WordCardsHome: View {
     let reader: Reader
-    @State private var answer = false
     @State private var options = false
     @State private var started = false
     @State private var deck = [Position]()
@@ -38,167 +37,254 @@ struct WordCardsHome: View {
     @State private var deckTitle = "Mes cartes"
     @State private var browser = false
     @State private var chapter = 1
-    @State private var filter = Learning.Phase.fresh
+    @State private var program = [Position]()
+    @State private var known = [Position]()
+    @State private var priority = [Position]()
+    @State private var sourate = [Position]()
+    @State private var size = 0
+    @State private var revealed: Position?
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private var queue:[Position] { words.session.filter { selected.contains(words.term($0)) } }
     private var words: Learning { reader.learning }
     private var palette: Palette { Palette(night:reader.night) }
+    private var ink: Color { Color(uiColor:palette.ink) }
+    private var colors: [Color] {
+        palette.night ? [.cyan,Palette.apricot,Palette.guava] :
+        [Color(uiColor:UIColor(rgb:0x335C9C)),Color(uiColor:UIColor(rgb:0x925008)),palette.berry]
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing:18) {
-                HStack {
-                    Text("Mon vocabulaire").font(.system(.title,design:.serif).bold())
-                    Spacer()
-                    Button { options.toggle() } label: {
-                        Image(systemName:"slider.horizontal.3").frame(width:44,height:44)
-                    }.accessibilityLabel("Rythme des cartes")
-                }
-                if options {
-                    Stepper("\(words.limit) nouveaux mots par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0; prepare() }),in:1...30)
-                    Text("Les révisions arrivent en premier, puis les mots fréquents de tes acquis et de ton programme.").font(.footnote)
-                }
-                if started {
-                HStack {
-                    Button { started = false; answer = false } label: { Label("Paquets",systemImage:"chevron.left") }
-                    Spacer()
-                    Text("\(queue.count) restantes").font(.subheadline)
-                    Spacer()
-                    Button { words.undo(); answer = false } label: {
-                        Label("Annuler",systemImage:"arrow.uturn.backward").font(.caption.bold()).frame(minHeight:44)
-                    }.disabled(!words.canUndo)
-                }
-                if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").foregroundStyle(.red) }
+        VStack(spacing:0) {
+            if started {
+                reviewHeader
                 TimelineView(.periodic(from:.now,by:1)) { context in
                     content(at:context.date)
                 }
-                } else { library }
-            }.padding(.horizontal,18).padding(.bottom,18)
-        }
-        .onAppear {
-            if !started { chapter = reader.position.chapter }
-            #if DEBUG && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-Carte") {
-                open("Séance du jour",positions:reader.vocabulary(for:[111003,111004]))
-                answer = true
+            } else {
+                ScrollView {
+                    TimelineView(.periodic(from:.now,by:20)) { context in
+                        library(at:context.date)
+                    }
+                }
             }
+            if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").font(.footnote).foregroundStyle(.red) }
+        }.foregroundStyle(ink).tint(palette.berry).background(palette.canvas)
+        .onAppear {
+            let targets = Set(reader.course.keys)
+            let acquired = reader.study.memorized
+            program = words.deck(in:reader.corpus.mushaf,keys:targets)
+            known = words.deck(in:reader.corpus.mushaf,keys:acquired)
+            var used = Set(program.map(words.term))
+            priority = program + known.filter { used.insert(words.term($0)).inserted }
+            chapter = reader.position.chapter
+            loadChapter(chapter)
+            #if DEBUG && targetEnvironment(simulator)
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-Carte") || args.contains("-Recto") {
+                open("Al-Masad",positions:reader.vocabulary(for:[111003,111004]))
+                if args.contains("-Carte") { revealed = queue.first }
+            } else if args.contains("-DeckDemo") {
+                let demo = Array(program.prefix(7).reversed())
+                if demo.count == 7 {
+                    words.limit = 10
+                    words.beginCards(demo,deck:demo)
+                    for (i,p) in demo.enumerated() {
+                        let offset = i >= 4 ? (i == 4 ? 0 : -120.0) : -Double(3-i)*86400
+                        words.grade(p,i >= 4 ? .again : .good,now:Date().addingTimeInterval(offset))
+                    }
+                }
+            } else if args.contains("-Explorer") { explore("Al-Masad",sourate) }
             #endif
         }
-        .sheet(isPresented:$browser) { cardBrowser }
-    }
-
-    private var library: some View {
-        let known = reader.study.memorized
-        let planned = Set(reader.course.keys)
-        let all = known.union(planned)
-        let ch = reader.corpus.chapters[chapter-1]
-        return VStack(alignment:.leading,spacing:16) {
-            HStack(spacing:4) {
-                counter(words.allowance,"Nouvelles",Palette.apricot)
-                counter(words.session.filter { words.phase($0) == .learning }.count,"En cours",Color.white)
-                counter(words.due.count,"À revoir",Palette.apricot)
-            }.padding(.vertical,20).foregroundStyle(Color.white)
-                .background(Evening())
-            Text("Mes paquets").font(.system(.title2,design:.serif).bold())
-            if !all.isEmpty { pack("Séance du jour","bolt.fill",keys:all) }
-            if !planned.isEmpty { pack("Mon programme","calendar",keys:planned) }
-            if !known.isEmpty { pack("Mes acquis","brain.head.profile",keys:known) }
-            if !words.due.isEmpty {
-                Button { open("À revoir",positions:words.due) } label: {
-                    Label("Toutes mes révisions · \(words.due.count)",systemImage:"clock.arrow.circlepath")
-                }
-            }
-            HStack {
-                Text("Par sourate").font(.headline)
-                Spacer()
-                ChapterMenu(reader:reader,chapter:$chapter).labelsHidden()
-            }
-            pack(ch.name,"book",keys:Set((1...ch.count).map { Study.key(ch.id,$0) }))
-            Text("\(words.knownCount) mots acquis · \(Int(words.coverage*100)) % des occurrences du Coran")
-                .font(.footnote).foregroundStyle(palette.muted)
-            Text("Les mots fréquents passent en premier. Une carte commune à deux paquets conserve sa date de révision.")
-                .font(.footnote).foregroundStyle(palette.muted)
+        .onChange(of:chapter) { _,n in loadChapter(n) }
+        .sheet(isPresented:$browser) {
+            DeckBrowser(reader:reader,deck:deck,title:deckTitle).lafzyaSheet(palette)
         }
     }
 
-    private func counter(_ value:Int,_ label:String,_ color:Color) -> some View {
-        VStack {
-            Text("\(value)").font(.title.bold()).foregroundStyle(color)
-            Text(label).font(.caption.bold())
-        }.frame(maxWidth:.infinity)
+    private func loadChapter(_ n:Int) {
+        let keys = Set((1...reader.corpus.chapters[n-1].count).map { Study.key(n,$0) })
+        sourate = reader.vocabulary(for:keys,limit:Int.max)
     }
 
-    private func pack(_ title:String,_ symbol:String,keys:Set<Int>) -> some View {
-        HStack {
+    private func library(at now:Date) -> some View {
+        let daily = words.dailyDeck(priority,fallback:sourate)
+        let count = words.counts(daily,now:now)
+        let ch = reader.corpus.chapters[chapter-1]
+        return VStack(alignment:.leading,spacing:13) {
+            HStack(spacing:10) {
+                Text("Vocabulaire").font(.system(.title3,design:.serif).semibold())
+                Spacer()
+                Button { options.toggle() } label: {
+                    Image(systemName:"slider.horizontal.3").font(.subheadline.weight(.semibold))
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Rythme des cartes")
+            }
+            if options {
+                VStack(alignment:.leading,spacing:6) {
+                    Stepper("\(words.limit) nouveautés par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30)
+                        .font(.subheadline.weight(.medium))
+                    Text("La limite est partagée entre les paquets. Les révisions passent avant les nouveaux mots, triés par fréquence.")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                }.padding(13).lafzyaCard(palette,radius:14)
+            }
             Button {
-                open(title,positions:reader.vocabulary(for:keys,limit:Int.max))
+                if count.ready + count.learning > 0 { open("Aujourd’hui",positions:daily) }
+                else { explore("Toutes mes cartes",daily) }
             } label: {
                 HStack(spacing:12) {
-                    Image(systemName:symbol).foregroundStyle(palette.berry).frame(width:38,height:38).background(palette.selection,in:Circle())
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(title).font(.headline)
-                        Text("\(keys.count) versets").font(.caption).foregroundStyle(palette.muted)
+                    Image(systemName:count.ready > 0 ? "play.fill" : count.learning > 0 ? "timer" : "checkmark")
+                        .font(.system(size:13,weight:.bold)).frame(width:34,height:34)
+                        .foregroundStyle(Palette.mulberry).background(Palette.apricot,in:Circle())
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(count.ready > 0 ? "Étudier maintenant" : count.learning > 0 ? "Reprendre" : "À jour")
+                            .font(.subheadline.weight(.semibold))
+                        Text(priority.isEmpty ? "Sourate en cours · \(ch.name)" : words.studiedToday == 1 ? "Aujourd’hui · 1 carte étudiée" : "Aujourd’hui · \(words.studiedToday) cartes étudiées")
+                            .font(.caption).foregroundStyle(Color.white.opacity(0.82))
                     }
+                    Spacer(minLength:0)
+                    Text("\(count.ready)").font(.system(.title3,design:.rounded).bold()).monospacedDigit()
+                        .accessibilityLabel("\(count.ready) cartes disponibles")
+                }.foregroundStyle(.white).padding(.horizontal,15).padding(.vertical,12).background(Evening())
+            }.buttonStyle(.plain)
+            VStack(spacing:0) {
+                HStack(spacing:0) {
+                    Text("Paquets").font(.subheadline.weight(.semibold))
+                    Spacer(minLength:0)
+                    numberLabels
+                    Color.clear.frame(width:44,height:1)
+                }.padding(.leading,12).frame(minHeight:33)
+                Divider()
+                if !program.isEmpty { pack("Programme",positions:program,now:now) }
+                if !known.isEmpty { pack("Mes acquis",positions:known,now:now) }
+                if !words.due.isEmpty { pack("À revoir",positions:words.due,now:now) }
+                pack(ch.name,positions:sourate,now:now)
+                HStack {
+                    Label("Sourate",systemImage:"books.vertical").font(.caption.weight(.medium)).foregroundStyle(palette.muted)
                     Spacer()
-                    Image(systemName:"play.fill").font(.subheadline).foregroundStyle(palette.berry).padding(.trailing,6)
-                }.contentShape(Rectangle()).frame(minHeight:52)
+                    ChapterMenu(reader:reader,chapter:$chapter).labelsHidden().font(.footnote.weight(.medium))
+                }.padding(.horizontal,12).frame(minHeight:44)
+            }.lafzyaCard(palette,radius:16)
+            HStack {
+                Text("Prochaines révisions").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("7 jours").font(.caption).foregroundStyle(palette.muted)
+            }.padding(.top,3)
+            if words.forecast(now:now).contains(where:{ $0 > 0 }) {
+                forecast(now)
+            } else {
+                Label("Aucune révision prévue sur sept jours.",systemImage:"calendar")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(14).lafzyaCard(palette,radius:14)
             }
-            Divider().frame(height:30)
-            Button {
-                deckTitle = title
-                deck = reader.vocabulary(for:keys,limit:Int.max)
-                browser = true
-            } label: { Image(systemName:"list.bullet").frame(width:44,height:44) }
-                .accessibilityLabel("Explorer les cartes de \(title)")
-        }.buttonStyle(.plain).padding(12).lafzyaCard(palette).foregroundStyle(palette.accent)
+            Button { explore("Toutes mes cartes",daily) } label: {
+                HStack(spacing:9) {
+                    Image(systemName:"rectangle.stack").foregroundStyle(palette.berry)
+                    Text("Explorer les cartes").font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text("\(daily.count)").font(.footnote).foregroundStyle(palette.muted)
+                    Image(systemName:"chevron.right").font(.caption2.weight(.bold)).foregroundStyle(palette.muted)
+                }.padding(.horizontal,13).frame(minHeight:46).lafzyaCard(palette,radius:14)
+            }.buttonStyle(.plain)
+            Text("\(words.knownCount) mots acquis  ·  \(Int(words.coverage*100)) % des occurrences du Coran")
+                .font(.caption).foregroundStyle(palette.muted).frame(maxWidth:.infinity)
+        }.padding(.horizontal,16).padding(.bottom,14)
     }
 
-    private var cardBrowser:some View {
-        NavigationStack {
-            List {
-                Picker("Classement",selection:$filter) {
-                    ForEach(Learning.Phase.allCases,id:\.self) { state in
-                        Text(state.rawValue).tag(state)
-                    }
-                }
-                let cards = deck.filter { words.phase($0) == filter }
-                Section("\(cards.count) cartes") {
-                    ForEach(cards) { p in
-                        if let book = try? reader.corpus.read(p.chapter) {
-                            let word = book.verse(p.verse).words[p.index]
-                            HStack {
-                                VStack(alignment:.leading) {
-                                    Text(word.french)
-                                    Text("\(book.chapter.name) · \(p.verse) · \(words.frequency(p)) occurrences").font(.caption).foregroundStyle(.secondary)
-                                    if let due = words.nextDate(p) { Text(due,style:.relative).font(.caption) }
-                                }
-                                Spacer()
-                                Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:28))
-                            }
+    @ViewBuilder private var numberLabels:some View {
+        ForEach(0..<3,id:\.self) { i in
+            Text(["Nouv.","En cours","À revoir"][i]).font(.system(size:11,weight:.medium))
+                .foregroundStyle(colors[i]).lineLimit(1).minimumScaleFactor(0.8).frame(width:46)
+        }
+    }
+
+    private func pack(_ title:String,positions:[Position],now:Date) -> some View {
+        let counts = words.counts(positions,now:now)
+        let numbers = [counts.fresh,counts.learning,counts.review]
+        return VStack(spacing:0) {
+            HStack(spacing:0) {
+                Button {
+                    if counts.ready + counts.learning > 0 { open(title,positions:positions) }
+                    else { explore(title,positions) }
+                } label: {
+                    HStack(spacing:0) {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(title).font(.footnote.weight(.semibold)).lineLimit(2)
+                            Text(positions.count == 1 ? "1 carte" : "\(positions.count) cartes").font(.caption2).foregroundStyle(palette.muted)
                         }
-                    }
-                }
-            }.navigationTitle(deckTitle).navigationBarTitleDisplayMode(.inline)
-                .scrollContentBackground(.hidden).background(palette.canvas)
-                .toolbar { Button { browser = false } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
-        }.lafzyaSheet(palette)
+                        Spacer(minLength:0)
+                        ForEach(0..<3,id:\.self) { i in
+                            Text("\(numbers[i])").font(.subheadline.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(numbers[i] == 0 ? palette.muted.opacity(0.58) : colors[i])
+                                .frame(width:46).accessibilityLabel("\(numbers[i]) \(["nouvelles","en cours","à revoir"][i])")
+                        }
+                    }.frame(minHeight:51).contentShape(Rectangle())
+                }.accessibilityHint("Étudier le paquet")
+                Button { explore(title,positions) } label: {
+                    Image(systemName:"list.bullet").font(.footnote.weight(.medium)).foregroundStyle(palette.muted)
+                        .frame(width:44,height:48).contentShape(Rectangle())
+                }.accessibilityLabel("Parcourir \(title)")
+            }.buttonStyle(.plain)
+            Divider()
+        }.padding(.leading,12)
+    }
+
+    private func forecast(_ now:Date) -> some View {
+        let amounts = words.forecast(now:now)
+        let peak = max(1,amounts.max() ?? 1)
+        return HStack(alignment:.bottom,spacing:4) {
+            ForEach(0..<7,id:\.self) { i in
+                let d = Calendar.current.date(byAdding:.day,value:i,to:now) ?? now
+                let day = i == 0 ? "Auj." : String(Curriculum.names[Calendar.current.component(.weekday,from:d)-1].prefix(3))
+                VStack(spacing:5) {
+                    Text("\(amounts[i])").font(.caption.monospacedDigit().weight(.medium))
+                    Capsule().fill(amounts[i] > 0 ? palette.berry : palette.rule)
+                        .frame(width:15,height:3+CGFloat(amounts[i])*23/CGFloat(peak))
+                    Text(day).font(.caption2).foregroundStyle(i == 0 ? palette.berry : palette.muted)
+                }.frame(maxWidth:.infinity)
+                    .accessibilityElement(children:.combine).accessibilityLabel("\(day), \(amounts[i]) révisions")
+            }
+        }.padding(.vertical,12).padding(.horizontal,8).lafzyaCard(palette,radius:14)
+    }
+
+    private func explore(_ title:String,_ positions:[Position]) {
+        deckTitle = title
+        deck = positions
+        browser = true
     }
 
     private func open(_ title:String,positions:[Position]) {
+        guard !positions.isEmpty else { return }
         deckTitle = title
-        deck = positions
-        selected = Set(positions.map { words.term($0) })
-        prepare()
-    }
-
-    private func prepare() {
-        guard !deck.isEmpty else { return }
-        let new = deck.filter { words.nextDate($0) == nil }.sorted {
+        selected = Set(positions.map(words.term))
+        let new = positions.filter { words.nextDate($0) == nil }.sorted {
             let a = words.frequency($0), b = words.frequency($1)
             return a == b ? $0.order < $1.order : a > b
         }
-        words.beginCards(Array(new.prefix(words.allowance)),deck:deck)
-        answer = false
+        words.beginCards(Array(new.prefix(words.allowance)),deck:positions)
+        size = queue.count
+        revealed = nil
         started = true
+    }
+
+    private var reviewHeader:some View {
+        VStack(spacing:4) {
+            HStack {
+                Button { started = false; revealed = nil } label: {
+                    Image(systemName:"chevron.left").frame(width:44,height:44)
+                }.accessibilityLabel("Paquets")
+                Spacer()
+                VStack(spacing:2) {
+                    Text(deckTitle).font(.subheadline.weight(.semibold))
+                    Text("\(size-queue.count) / \(size) cartes").font(.caption).foregroundStyle(palette.muted)
+                }
+                Spacer()
+                Button { words.undo(); revealed = nil } label: {
+                    Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
+                }.disabled(!words.canUndo).accessibilityLabel("Annuler la dernière note")
+            }.font(.subheadline)
+            ProgressView(value:Double(max(0,size-queue.count)),total:Double(max(1,size))).tint(palette.berry)
+        }.padding(.horizontal,16)
     }
 
     @ViewBuilder private func content(at now:Date) -> some View {
@@ -206,58 +292,186 @@ struct WordCardsHome: View {
            let book = try? reader.corpus.read(position.chapter), book.contains(position) {
             let verse = book.verse(position.verse)
             let word = verse.words[position.index]
-            VStack(spacing:19) {
-                Text("\(book.chapter.name) · \(position.verse)").font(.subheadline).foregroundStyle(palette.muted)
-                Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:54)).minimumScaleFactor(0.65)
-                if answer {
-                    Text(word.french).font(.system(.title2,design:.serif).bold())
-                    Divider()
-                }
-                let lo = max(0,position.index-5), hi = min(verse.words.count,position.index+6)
-                Text(verse.words[lo..<hi].map(\.arabic).joined(separator:" "))
-                    .font(.custom(Typeface.hafs,fixedSize:25))
-                if answer {
-                    ScrollView { Text(verse.meaning).font(.body).fixedSize(horizontal:false,vertical:true) }.frame(maxHeight:110)
-                }
-            }.multilineTextAlignment(.center).padding(20)
-                .frame(maxWidth:.infinity,minHeight:295)
-                .background(LinearGradient(colors:[Palette.apricot.opacity(0.14),palette.panel],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:25))
-                .id(position)
-            if answer {
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:71),spacing:6)],spacing:8) {
-                    ForEach(Grade.allCases,id:\.self) { grade in
-                        Button {
-                            answer = false
-                            words.grade(position,grade)
-                        } label: {
-                            VStack(spacing:5) {
-                                Text(grade == .again ? "À revoir" : grade.label).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
-                                Text(delay(words.preview(position,grade,now:now).timeIntervalSince(now)))
-                                    .font(.caption.monospacedDigit())
-                            }.frame(maxWidth:.infinity,minHeight:64)
-                                .background(grade == .again ? Palette.guava.opacity(0.17) : palette.panel,in:RoundedRectangle(cornerRadius:14))
-                        }
+            let shown = revealed == position
+            ScrollView {
+                VStack(spacing:16) {
+                    HStack {
+                        Text("\(book.chapter.name) · \(position.verse)")
+                        Spacer()
+                        Text(words.frequency(position) == 1 ? "1 occurrence" : "\(words.frequency(position)) occurrences")
+                    }.font(.caption).foregroundStyle(palette.muted)
+                    Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:43))
+                        .lineLimit(1).minimumScaleFactor(0.65).padding(.top,7)
+                    if shown {
+                        Text(word.french).font(.system(.title3,design:.serif).semibold()).foregroundStyle(palette.berry)
+                    } else {
+                        Text("Quel est le sens de ce mot ?").font(.footnote).foregroundStyle(palette.muted)
                     }
-                }.buttonStyle(.plain)
+                    Divider()
+                    contextLine(verse,position.index)
+                    if shown {
+                        Text(verse.meaning).font(.subheadline).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                            .foregroundStyle(palette.muted)
+                    }
+                }.multilineTextAlignment(.center).padding(18)
+                    .frame(maxWidth:.infinity,minHeight:244).lafzyaCard(palette)
+                    .padding(16).contentShape(Rectangle())
+                    .onTapGesture { if !shown { revealed = position } }
+                    .animation(reduced ? nil : .easeOut(duration:0.14),value:shown)
+            }.id(position)
+            if shown {
+                HStack(spacing:6) {
+                    ForEach(Grade.allCases,id:\.self) { grade in
+                        rating(grade,position,now)
+                    }
+                }.padding(.horizontal,13).padding(.bottom,12)
             } else {
-                Button { answer = true } label: {
-                    Text("Voir le sens").font(.headline).frame(maxWidth:.infinity,minHeight:54)
-                        .foregroundStyle(Color.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:16))
+                StudyCommit(title:"Afficher la réponse") { revealed = position }
+            }
+        } else {
+            Spacer()
+            if let date = queue.compactMap({ words.nextDate($0) }).min(), date > now {
+                Label("Prochaine carte",systemImage:"timer").font(.subheadline)
+                Text(date,style:.timer).font(.title3.monospacedDigit()).padding(10)
+            } else {
+                Image(systemName:"checkmark.circle").font(.title2).foregroundStyle(palette.berry)
+                Text("Séance terminée").font(.system(.title3,design:.serif).bold()).padding(.top,10)
+                Text(size == 1 ? "1 carte étudiée" : "\(size) cartes étudiées").font(.subheadline).foregroundStyle(palette.muted)
+                if let date = words.forecast().dropFirst().firstIndex(where:{ $0 > 0 }) {
+                    Text(date == 1 ? "Révisions prévues demain" : "Révisions dans \(date) jours")
+                        .font(.footnote).foregroundStyle(palette.muted).padding(.top,6)
                 }
             }
-        } else if let date = queue.compactMap({ words.nextDate($0) }).min(), date > now {
-            Label("Prochaine carte",systemImage:"timer")
-            Text(date,style:.timer).font(.title2.monospacedDigit())
-        } else {
-            ContentUnavailableView("Série terminée",systemImage:"checkmark.circle",
-                description:Text("Les mots reviendront selon tes réponses."))
+            Spacer()
+            StudyCommit(title:"Retour aux paquets") { started = false }
         }
+    }
+
+    private func contextLine(_ verse:Verse,_ i:Int) -> some View {
+        let start = max(0,i-5), end = min(verse.words.count,i+6)
+        let line = (start..<end).reduce(Text(start > 0 ? "… " : "")) { line,j in
+            line + Text(verse.words[j].arabic + " ").foregroundColor(j == i ? palette.berry : ink)
+        }
+        return (line + Text(end < verse.words.count ? "…" : ""))
+            .font(.custom(Typeface.hafs,fixedSize:23)).environment(\.layoutDirection,.rightToLeft)
+            .fixedSize(horizontal:false,vertical:true)
+    }
+
+    private func rating(_ grade:Grade,_ position:Position,_ now:Date) -> some View {
+        let delayText = delay(words.preview(position,grade,now:now).timeIntervalSince(now))
+        let tone = [palette.berry,colors[1],colors[0],palette.night ? Color.mint : Color(uiColor:UIColor(rgb:0x156965))][grade.rawValue-1]
+        return Button {
+            revealed = nil
+            words.grade(position,grade)
+        } label: {
+            VStack(spacing:4) {
+                Text(grade == .again ? "À revoir" : grade.label).font(.footnote.weight(.semibold))
+                Text(delayText).font(.caption.monospacedDigit())
+            }.foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth:.infinity,minHeight:54)
+                .background(tone.opacity(0.10),in:RoundedRectangle(cornerRadius:13))
+        }.buttonStyle(.plain)
     }
 
     private func delay(_ seconds:Double) -> String {
         if seconds < 3600 { return "\(max(1,Int((seconds/60).rounded()))) min" }
         if seconds < 86400 { return "\(Int((seconds/3600).rounded())) h" }
         return "\(Int((seconds/86400).rounded())) j"
+    }
+}
+
+private struct DeckBrowser:View {
+    let reader:Reader
+    let deck:[Position]
+    let title:String
+    @Environment(\.dismiss) private var dismiss
+    @State private var filter:Learning.Phase?
+    @State private var query = ""
+    @State private var sort = 0
+    @State private var rows = [Entry]()
+    @State private var loading = true
+    private var palette:Palette { Palette(night:reader.night) }
+    private var words:Learning { reader.learning }
+
+    private struct Entry:Identifiable {
+        let p:Position
+        let arabic:String
+        let french:String
+        let count:Int
+        let due:Date?
+        let phase:Learning.Phase
+        var id:Position { p }
+    }
+
+    private var visible:[Entry] {
+        let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let results = rows.filter { item in
+            (filter == nil || item.phase == filter) &&
+            (q.isEmpty || item.arabic.localizedStandardContains(q) || item.french.localizedStandardContains(q))
+        }
+        if sort == 1 { return results.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) } }
+        if sort == 2 { return results.sorted { $0.p.order < $1.p.order } }
+        return results
+    }
+
+    var body:some View {
+        NavigationStack {
+            VStack(spacing:0) {
+                HStack {
+                    Menu {
+                        Button("Toutes") { filter = nil }
+                        ForEach(Learning.Phase.allCases,id:\.self) { phase in
+                            Button(phase.rawValue) { filter = phase }
+                        }
+                    } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
+                    Spacer()
+                    Picker("Trier",selection:$sort) {
+                        Text("Fréquence").tag(0)
+                        Text("Échéance").tag(1)
+                        Text("Ordre du Coran").tag(2)
+                    }.pickerStyle(.menu)
+                }.font(.footnote.weight(.medium)).padding(.horizontal,16).frame(minHeight:43)
+                let items = visible
+                if items.isEmpty {
+                    if loading { ProgressView().frame(maxHeight:.infinity) }
+                    else { ContentUnavailableView("Aucune carte",systemImage:"rectangle.stack",description:Text("Essaie une autre catégorie ou un autre mot.")) }
+                } else {
+                    List(items) { item in
+                        HStack(spacing:12) {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(item.french).font(.subheadline.weight(.medium))
+                                Text("\(reader.corpus.chapters[item.p.chapter-1].name) · \(item.p.verse) · \(item.count) \(item.count == 1 ? "occurrence" : "occurrences")").font(.caption2).foregroundStyle(palette.muted)
+                                HStack(spacing:5) {
+                                    Text(item.phase.rawValue)
+                                    if let due = item.due { Text(due,style:.relative) }
+                                }.font(.caption2).foregroundStyle(palette.berry)
+                            }
+                            Spacer(minLength:0)
+                            Text(item.arabic).font(.custom(Typeface.hafs,fixedSize:25))
+                        }.padding(.vertical,3)
+                    }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+                }
+            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .searchable(text:$query,prompt:"Arabe ou français")
+                .toolbar { Button { dismiss() } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
+        }.task { await load() }
+    }
+
+    @MainActor private func load() async {
+        var list = [Entry]()
+        var current:Reading?
+        for p in deck.sorted(by:{ $0.order < $1.order }) {
+            if current?.chapter.id != p.chapter {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                current = try? reader.corpus.read(p.chapter)
+            }
+            guard let book = current, book.contains(p) else { continue }
+            let word = book.verse(p.verse).words[p.index]
+            list.append(Entry(p:p,arabic:word.arabic,french:word.french,count:words.frequency(p),due:words.nextDate(p),phase:words.phase(p)))
+        }
+        rows = list.sorted { $0.count > $1.count }
+        loading = false
     }
 }
 
