@@ -33,7 +33,7 @@ struct WordCardsHome: View {
     @State private var options = false
     @State private var started = false
     @State private var deck = [Position]()
-    @State private var selected = Set<Int>()
+    @State private var round = WordRound()
     @State private var deckTitle = "Mes cartes"
     @State private var browser = false
     @State private var chapter = 1
@@ -41,10 +41,9 @@ struct WordCardsHome: View {
     @State private var known = [Position]()
     @State private var priority = [Position]()
     @State private var sourate = [Position]()
-    @State private var size = 0
+    @State private var occurrences = [Position]()
     @State private var revealed: Position?
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var queue:[Position] { words.session.filter { selected.contains(words.term($0)) } }
     private var words: Learning { reader.learning }
     private var palette: Palette { Palette(night:reader.night) }
     private var ink: Color { Color(uiColor:palette.ink) }
@@ -82,11 +81,27 @@ struct WordCardsHome: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-Carte") || args.contains("-Recto") {
                 open("Al-Masad",positions:reader.vocabulary(for:[111003,111004]))
-                if args.contains("-Carte") { revealed = queue.first }
+                if args.contains("-Carte") { revealed = round.current }
+            } else if args.contains("-Seconde") || args.contains("-Libre") {
+                let demo = Array(sourate.prefix(3))
+                if demo.count == 3 {
+                    deckTitle = "Al-Masad"
+                    deck = demo
+                    round = WordRound(demo,free:true)
+                    started = true
+                    if args.contains("-Seconde") {
+                        for grade in [Grade.again,.good,.good] { round.answer(grade,learning:words) }
+                        revealed = round.current
+                    }
+                }
             } else if args.contains("-DeckDemo") {
                 let demo = Array(program.prefix(7).reversed())
                 if demo.count == 7 {
                     words.limit = 10
+                    for p in sourate.prefix(3) {
+                        words.grade(p,.easy,now:Date().addingTimeInterval(-86400))
+                        words.grade(p,.easy)
+                    }
                     words.beginCards(demo,deck:demo)
                     for (i,p) in demo.enumerated() {
                         let offset = i >= 4 ? (i == 4 ? 0 : -120.0) : -Double(3-i)*86400
@@ -103,8 +118,63 @@ struct WordCardsHome: View {
     }
 
     private func loadChapter(_ n:Int) {
-        let keys = Set((1...reader.corpus.chapters[n-1].count).map { Study.key(n,$0) })
-        sourate = reader.vocabulary(for:keys,limit:Int.max)
+        let positions = reader.corpus.mushaf.pages.flatMap { row in
+            row.compactMap { region -> Position? in
+                let p = region.position
+                return p.chapter == n && p.verse > 0 ? p : nil
+            }
+        }
+        var seen = Set<Int>()
+        occurrences = positions
+        sourate = positions.filter { seen.insert(words.term($0)).inserted }
+    }
+
+    private var chapterProgress: some View {
+        let coverage = words.chapterCoverage(occurrences)
+        return VStack(spacing:6) {
+            HStack {
+                Text("Mots acquis · \(coverage.known) sur \(coverage.total)")
+                    .font(.caption).foregroundStyle(palette.muted)
+                Spacer()
+                Text("\(coverage.percent) %").font(.caption.bold()).foregroundStyle(palette.berry)
+            }
+            ProgressView(value:coverage.fraction).tint(palette.berry).accessibilityHidden(true)
+        }.padding(.horizontal,13).padding(.bottom,12)
+            .accessibilityElement(children:.combine)
+            .accessibilityHint("Un mot acquis compte à chaque apparition dans cette sourate.")
+    }
+
+    private var freeMenu: some View {
+        let difficult = words.difficult
+        let chapterName = reader.corpus.chapters[chapter-1].name
+        return Menu {
+            Section("Sans modifier les révisions") {
+                Button { train("Mots difficiles",difficult) } label: {
+                    Label("Mots difficiles · \(difficult.count)",systemImage:"flame")
+                }.disabled(difficult.isEmpty)
+                Button { train(chapterName,sourate) } label: {
+                    Label(chapterName,systemImage:"book")
+                }
+                if !program.isEmpty {
+                    Button { train("Programme",program) } label: { Label("Programme",systemImage:"calendar") }
+                }
+                if !known.isEmpty {
+                    Button { train("Mes acquis",known) } label: { Label("Mes acquis",systemImage:"checkmark.seal") }
+                }
+            }
+        } label: {
+            HStack(spacing:10) {
+                Image(systemName:"infinity").foregroundStyle(palette.berry)
+                Text("Entraînement libre").font(.subheadline.weight(.semibold))
+                Spacer(minLength:2)
+                if !difficult.isEmpty {
+                    Label("\(difficult.count)",systemImage:"flame.fill")
+                        .font(.caption.bold()).foregroundStyle(palette.berry)
+                        .accessibilityLabel("\(difficult.count) mots difficiles")
+                }
+                Image(systemName:"chevron.down").font(.caption.weight(.bold)).foregroundStyle(palette.muted)
+            }.padding(.horizontal,13).frame(minHeight:46).lafzyaCard(palette,radius:14)
+        }.buttonStyle(.plain)
     }
 
     private func library(at now:Date) -> some View {
@@ -125,6 +195,8 @@ struct WordCardsHome: View {
                     Stepper("\(words.limit) nouveautés par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30)
                         .font(.subheadline.weight(.medium))
                     Text("La limite est partagée entre les paquets. Les révisions passent avant les nouveaux mots, triés par fréquence.")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                    Text("Un oubli ou deux notes « Difficile » placent le mot dans les mots difficiles. Les bonnes réponses le font sortir progressivement. Les essais libres et la deuxième chance ne changent aucune note.")
                         .font(.footnote).foregroundStyle(palette.muted)
                 }.padding(13).lafzyaCard(palette,radius:14)
             }
@@ -164,7 +236,9 @@ struct WordCardsHome: View {
                     Spacer()
                     ChapterMenu(reader:reader,chapter:$chapter).labelsHidden().font(.footnote.weight(.medium))
                 }.padding(.horizontal,12).frame(minHeight:44)
+                chapterProgress
             }.lafzyaCard(palette,radius:16)
+            freeMenu
             HStack {
                 Text("Prochaines révisions").font(.subheadline.weight(.semibold))
                 Spacer()
@@ -256,13 +330,25 @@ struct WordCardsHome: View {
     private func open(_ title:String,positions:[Position]) {
         guard !positions.isEmpty else { return }
         deckTitle = title
-        selected = Set(positions.map(words.term))
+        let selected = Set(positions.map(words.term))
         let new = positions.filter { words.nextDate($0) == nil }.sorted {
             let a = words.frequency($0), b = words.frequency($1)
             return a == b ? $0.order < $1.order : a > b
         }
         words.beginCards(Array(new.prefix(words.allowance)),deck:positions)
-        size = queue.count
+        let queue = words.session.filter { selected.contains(words.term($0)) }
+        let now = Date()
+        let ready = queue.filter { (words.nextDate($0) ?? .distantPast) <= now }
+        round = WordRound(ready.isEmpty ? queue.sorted { (words.nextDate($0) ?? now) < (words.nextDate($1) ?? now) } : ready)
+        revealed = nil
+        started = true
+    }
+
+    private func train(_ title:String,_ positions:[Position]) {
+        guard !positions.isEmpty else { return }
+        deckTitle = title
+        deck = positions
+        round = WordRound(Array(positions.shuffled().prefix(10)),free:true)
         revealed = nil
         started = true
     }
@@ -275,20 +361,29 @@ struct WordCardsHome: View {
                 }.accessibilityLabel("Paquets")
                 Spacer()
                 VStack(spacing:2) {
-                    Text(deckTitle).font(.subheadline.weight(.semibold))
-                    Text("\(size-queue.count) / \(size) cartes").font(.caption).foregroundStyle(palette.muted)
+                    Text(round.retrying && round.current != nil ? "Deuxième chance" : deckTitle)
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("\(round.free ? "Libre · " : "")\(round.progress) / \(round.total) cartes")
+                        .font(.caption).foregroundStyle(palette.muted)
                 }
                 Spacer()
-                Button { words.undo(); revealed = nil } label: {
+                Button { round.undo(learning:words); revealed = nil } label: {
                     Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
-                }.disabled(!words.canUndo).accessibilityLabel("Annuler la dernière note")
+                }.disabled(!round.canUndo).accessibilityLabel("Annuler la dernière réponse")
             }.font(.subheadline)
-            ProgressView(value:Double(max(0,size-queue.count)),total:Double(max(1,size))).tint(palette.berry)
+            ProgressView(value:Double(round.progress),total:Double(max(1,round.total))).tint(palette.berry)
         }.padding(.horizontal,16)
     }
 
     @ViewBuilder private func content(at now:Date) -> some View {
-        if let position = queue.first(where:{ (words.nextDate($0) ?? .distantPast) <= now }),
+        if let position = round.current, !round.free, !round.retrying,
+           let date = words.nextDate(position), date > now {
+            Spacer()
+            Label("Prochaine carte",systemImage:"timer").font(.subheadline)
+            Text(date,style:.timer).font(.title3.monospacedDigit()).padding(10)
+            Spacer()
+            StudyCommit(title:"Retour aux paquets") { started = false }
+        } else if let position = round.current,
            let book = try? reader.corpus.read(position.chapter), book.contains(position) {
             let verse = book.verse(position.verse)
             let word = verse.words[position.index]
@@ -319,32 +414,68 @@ struct WordCardsHome: View {
                     .onTapGesture { if !shown { revealed = position } }
                     .animation(reduced ? nil : .easeOut(duration:0.14),value:shown)
             }.id(position)
-            if shown {
+            if !shown {
+                StudyCommit(title:"Afficher la réponse") { revealed = position }
+            } else if round.free || round.retrying {
+                Text("Sans effet sur les révisions").font(.caption).foregroundStyle(palette.muted)
+                HStack(spacing:10) {
+                    practiceButton(round.retrying ? "À retravailler" : "À reprendre",grade:.again)
+                    practiceButton("Trouvé",grade:.good)
+                }.padding(14)
+            } else {
                 HStack(spacing:6) {
                     ForEach(Grade.allCases,id:\.self) { grade in
                         rating(grade,position,now)
                     }
                 }.padding(.horizontal,13).padding(.bottom,12)
-            } else {
-                StudyCommit(title:"Afficher la réponse") { revealed = position }
             }
         } else {
             Spacer()
-            if let date = queue.compactMap({ words.nextDate($0) }).min(), date > now {
-                Label("Prochaine carte",systemImage:"timer").font(.subheadline)
-                Text(date,style:.timer).font(.title3.monospacedDigit()).padding(10)
-            } else {
+            VStack(spacing:12) {
                 Image(systemName:"checkmark.circle").font(.title2).foregroundStyle(palette.berry)
-                Text("Séance terminée").font(.system(.title3,design:.serif).bold()).padding(.top,10)
-                Text(size == 1 ? "1 carte étudiée" : "\(size) cartes étudiées").font(.subheadline).foregroundStyle(palette.muted)
-                if let date = words.forecast().dropFirst().firstIndex(where:{ $0 > 0 }) {
+                Text("Séance terminée").font(.system(.title3,design:.serif).bold())
+                VStack(spacing:10) {
+                    resultRow("Du premier coup",round.firstTry)
+                    if round.secondTry + round.missed > 0 {
+                        resultRow("À la deuxième chance",round.secondTry)
+                        resultRow("À retravailler",round.missed)
+                    }
+                }.padding(14).lafzyaCard(palette,radius:14)
+                if round.free {
+                    Text("Tes révisions restent inchangées.").font(.footnote).foregroundStyle(palette.muted)
+                    Button("Nouvelle série") { train(deckTitle,deck) }.font(.subheadline.bold()).frame(minHeight:44)
+                } else if round.secondTry + round.missed > 0 {
+                    Text("Seule la première réponse compte pour la prochaine révision.")
+                        .font(.footnote).foregroundStyle(palette.muted).multilineTextAlignment(.center)
+                } else if let date = words.forecast().dropFirst().firstIndex(where:{ $0 > 0 }) {
                     Text(date == 1 ? "Révisions prévues demain" : "Révisions dans \(date) jours")
-                        .font(.footnote).foregroundStyle(palette.muted).padding(.top,6)
+                        .font(.footnote).foregroundStyle(palette.muted)
                 }
-            }
+            }.padding(.horizontal,20)
             Spacer()
             StudyCommit(title:"Retour aux paquets") { started = false }
         }
+    }
+
+    private func resultRow(_ label:String,_ count:Int) -> some View {
+        HStack {
+            Text(label).font(.subheadline)
+            Spacer()
+            Text("\(count)").font(.subheadline.bold()).foregroundStyle(palette.berry)
+        }
+    }
+
+    private func practiceButton(_ label:String,grade:Grade) -> some View {
+        Button {
+            revealed = nil
+            round.answer(grade,learning:words)
+        } label: {
+            Text(label).font(.subheadline.weight(.semibold))
+                .frame(maxWidth:.infinity,minHeight:48)
+                .foregroundStyle(grade == .again ? palette.berry : Color.white)
+                .background(grade == .again ? palette.berry.opacity(0.10) : Palette.mulberry,
+                            in:RoundedRectangle(cornerRadius:13))
+        }.buttonStyle(.plain)
     }
 
     private func contextLine(_ verse:Verse,_ i:Int) -> some View {
@@ -362,7 +493,7 @@ struct WordCardsHome: View {
         let tone = [palette.berry,colors[1],colors[0],palette.night ? Color.mint : Color(uiColor:UIColor(rgb:0x156965))][grade.rawValue-1]
         return Button {
             revealed = nil
-            words.grade(position,grade)
+            round.answer(grade,learning:words)
         } label: {
             VStack(spacing:4) {
                 Text(grade == .again ? "À revoir" : grade.label).font(.footnote.weight(.semibold))

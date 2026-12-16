@@ -57,6 +57,7 @@ struct Timings: Decodable {
         var seen: [Int:Int] = [:]
         var cards: [Int:Card] = [:]
         var fast: [Int:Double]?
+        var difficultyPoints: [Int:Int]?
         var newDay: String?
         var newWords: [Int]?
         var session: [Position]?
@@ -138,6 +139,30 @@ struct Timings: Decodable {
         let n = state.cards.keys.filter(solid).reduce(0) { $0 + (groups[$1]?.count ?? 1) }
         return Double(n) / Double(max(1, index.total))
     }
+    // Les occurrences sont pondérées par leur présence effective dans la sourate.
+    struct ChapterCoverage {
+        let known, total: Int
+        var fraction: Double { Double(known) / Double(max(1,total)) }
+        var percent: Int { Int(fraction * 100) }
+    }
+    func chapterCoverage(_ positions: [Position]) -> ChapterCoverage {
+        ChapterCoverage(known:positions.filter(learned).count,total:positions.count)
+    }
+
+    private func difficulty(_ key:Int) -> Int {
+        if let n = state.difficultyPoints?[key] { return n }
+        // Avant cette version, seul « À revoir » donnait un délai d'une minute.
+        guard let card = state.cards[key], let last = card.lastReview else { return 0 }
+        return abs(card.due.timeIntervalSince(last) - 60) < 0.01 ? 2 : 0
+    }
+
+    var difficult: [Position] {
+        state.cards.keys.filter { difficulty($0) >= 2 }.sorted {
+            let a = difficulty($0), b = difficulty($1)
+            return a == b ? $0 < $1 : a > b
+        }.map { .occurrence(state.seen[$0] ?? $0) }
+    }
+
     var due: [Position] {
         let now = Date()
         return state.cards.filter { $0.value.due <= now }.sorted { $0.value.due < $1.value.due }
@@ -281,6 +306,16 @@ struct Timings: Decodable {
         if state.cards[k] == nil { state.newWords?.append(k) }
         if state.fast == nil { state.fast = [:] }
         state.fast?[k] = updated.fast
+        let delta: Int
+        switch grade {
+        case .again: delta = 2
+        case .hard: delta = 1
+        case .good: delta = -1
+        case .easy: delta = -2
+        }
+        let score = min(4,max(0,difficulty(k) + delta))
+        if state.difficultyPoints == nil { state.difficultyPoints = [:] }
+        state.difficultyPoints?[k] = score > 0 ? score : nil
         state.cards[k] = updated.card
         state.seen[k] = p.order
         state.session = session.filter { term($0) != k }
@@ -321,6 +356,56 @@ struct Timings: Decodable {
         persist()
     }
     func dismiss(_ match: ForkMatch) { state.confusions.removeAll { $0 == match }; persist() }
+}
+
+// La file d'une série est figée au départ. Une échéance qui tombe pendant
+// la séance ne transforme jamais une deuxième chance en deuxième note.
+struct WordRound {
+    private let cards: [Position]
+    let free: Bool
+    private var retries = [Position]()
+    private var index = 0
+    private var recovered = 0
+    private var lastHit: Bool?
+
+    init(_ positions:[Position] = [], free:Bool = false) {
+        cards = positions
+        self.free = free
+    }
+
+    var size: Int { cards.count }
+    var retrying: Bool { index >= size && !retries.isEmpty }
+    var current: Position? {
+        if index < size { return cards[index] }
+        return index - size < retries.count ? retries[index - size] : nil
+    }
+    var progress: Int { retrying ? index - size : index }
+    var total: Int { retrying ? retries.count : size }
+    var firstTry: Int { min(index,size) - retries.count }
+    var secondTry: Int { recovered }
+    var missed: Int { retries.count - recovered }
+    var canUndo: Bool { lastHit != nil }
+
+    mutating func answer(_ grade:Grade, learning:Learning, now:Date = Date()) {
+        guard let p = current else { return }
+        let hit = grade != .again
+        if index < size {
+            if !free { learning.grade(p,grade,now:now) }
+            if !hit { retries.append(p) }
+        } else if hit { recovered += 1 }
+        lastHit = hit
+        index += 1
+    }
+
+    mutating func undo(learning:Learning) {
+        guard let hit = lastHit else { return }
+        index -= 1
+        if index < size {
+            if !free { learning.undo() }
+            if !hit { retries.removeLast() }
+        } else if hit { recovered -= 1 }
+        lastHit = nil
+    }
 }
 
 enum Strength: String, CaseIterable {

@@ -141,18 +141,44 @@ enum Reveal { case meaning, word, verse }
     var sessionErrors: [ReviewItem] { Array(attempt.errors.values) }
     var completedHidden: Set<Int> { attempt.maskedComplete }
 
-    // Estimation en pages de l’édition affichée. Une position répétée ne compte
-    // qu’une fois et une correction rétractée retrouve sa place dans le calcul.
-    func sessionPages(in atlas: Mushaf) -> Double {
-        let errors = attempt.errors.values
-        let skipped = Set(errors.filter { $0.kind == .skipped }.map { $0.position.key })
-        let omitted = Set(errors.filter { $0.kind == .omitted }.map(\.position))
-        var counts: [Int:Int] = [:]
-        for p in attempt.spoken where p.verse > 0 && !omitted.contains(p) {
-            if skipped.contains(p.key) && !attempt.completed.contains(p.key) { continue }
-            if let n = atlas.page(of:p) { counts[n-1, default:0] += 1 }
+    struct SessionMetrics {
+        let errorsPerPage: Double
+        let correct: Int
+        let evaluated: Int
+        var percent: Int {
+            let rounded = Int((Double(correct) * 100 / Double(evaluated)).rounded())
+            return correct == evaluated ? 100 : min(99, rounded)
         }
-        return counts.reduce(0.0) { $0 + Double($1.value) / Double(max(1,atlas.verseWordCounts[$1.key])) }
+    }
+
+    // Une page partielle pèse sa fraction de mots évalués. Plusieurs fautes
+    // peuvent concerner un mot, mais il ne perd qu'une fois son crédit.
+    func sessionMetrics(in atlas: Mushaf) -> SessionMetrics? {
+        guard let errors = visibleSessionErrors else { return nil }
+        var failed = Set<Position>()
+        for issue in attempt.errors.values {
+            let p = issue.position
+            if issue.kind == .skipped {
+                var i = 0
+                while true {
+                    let word = Position(chapter:p.chapter,verse:p.verse,index:i)
+                    guard atlas.page(of:word) != nil else { break }
+                    failed.insert(word)
+                    i += 1
+                }
+            } else { failed.insert(p) }
+        }
+        var counts: [Int:Int] = [:]
+        var total = 0, correct = 0
+        for p in attempt.spoken.union(failed) where p.verse > 0 {
+            guard let page = atlas.page(of:p) else { continue }
+            counts[page-1, default:0] += 1
+            total += 1
+            if !failed.contains(p) { correct += 1 }
+        }
+        guard total > 0 else { return nil }
+        let pages = counts.reduce(0.0) { $0 + Double($1.value) / Double(max(1,atlas.verseWordCounts[$1.key])) }
+        return SessionMetrics(errorsPerPage:Double(errors)/pages, correct:correct, evaluated:total)
     }
 
     var visibleSessionErrors: Int? {

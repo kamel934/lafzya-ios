@@ -795,15 +795,15 @@ do {
         let page = corpus.mushaf.pages[0].map(\.position).filter { $0.verse > 0 }
         let firstWord = page.first!
         study.begin(at:firstWord,temporary:true)
-        precondition(study.sessionPages(in:corpus.mushaf) == 0 && study.visibleSessionErrors == 0)
+        precondition(study.sessionMetrics(in:corpus.mushaf) == nil && study.visibleSessionErrors == 0)
         for p in page + page { study.follow(p,spanStart:nil,in:opening) }
-        precondition(study.sessionPages(in:corpus.mushaf) == 1)
+        precondition(study.sessionMetrics(in:corpus.mushaf)?.percent == 100)
         study.check(id:"miss",state:"confirmed",at:firstWord,kind:.omitted)
-        precondition(study.visibleSessionErrors == 1 && study.sessionPages(in:corpus.mushaf) < 1)
+        precondition(study.visibleSessionErrors == 1 && study.sessionMetrics(in:corpus.mushaf)?.errorsPerPage == 1)
         study.check(id:"miss",state:"resolved",at:firstWord,kind:.omitted)
-        precondition(study.visibleSessionErrors == 0 && study.sessionPages(in:corpus.mushaf) == 1)
+        precondition(study.visibleSessionErrors == 0 && study.sessionMetrics(in:corpus.mushaf)?.percent == 100)
         study.begin(at:firstWord,exam:true,temporary:true)
-        precondition(study.visibleSessionErrors == nil && study.sessionPages(in:corpus.mushaf) == 0)
+        precondition(study.visibleSessionErrors == nil && study.sessionMetrics(in:corpus.mushaf) == nil)
         study.finishSession()
         precondition(study.visibleSessionErrors == nil)
         precondition(Curriculum.Unit.verses.presets.first == 1 && Curriculum.Unit.lines.label(1) == "ligne")
@@ -822,7 +822,7 @@ do {
         words.undo()
         precondition(words.counts(one).fresh == 1)
         print("OK — paquets sans doublons, échéances et annulation.")
-        print("OK — pages distinctes, omissions, nouvelle séance et confidentialité du test.")
+        print("OK — précision, omissions, nouvelle séance et confidentialité du test.")
         print("OK — test temporaire, fin de verset et classement des cartes.")
         print("OK — cycle, ordre, erreurs persistantes, manches, FSRS 7 et annulation.")
     }
@@ -932,4 +932,94 @@ for (edition, folder) in [(TafsirEdition.french,"TafsirFR"),(.saadiFrench,"Saadi
     }
     precondition(covered == 6236)
     print("OK — les 6 236 versets disposent du tafsir embarqué \(edition.title).")
+}
+
+do {
+    let name = "LafzyaMetrics-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName:name)!
+    defer { db.removePersistentDomain(forName:name) }
+    let app = try Reader(corpus:corpus,defaults:db)
+    let session = app.study
+    let atlas = corpus.mushaf
+    let page = atlas.pages[0].map(\.position).filter { $0.verse > 0 }
+    let fatiha = try corpus.read(1)
+    let start = page[0]
+    session.begin(at:start,temporary:true)
+    for p in page.prefix(4) { session.follow(p,spanStart:nil,in:fatiha) }
+    session.check(id:"a",state:"confirmed",at:start,kind:.wrong)
+    let first = session.sessionMetrics(in:atlas)!
+    precondition(first.percent == 75 && first.evaluated == 4)
+    precondition(abs(first.errorsPerPage - Double(page.count)/4) < 0.00001)
+    session.check(id:"b",state:"confirmed",at:start,kind:.vowel)
+    precondition(session.sessionMetrics(in:atlas)?.percent == 75)
+    session.check(id:"a",state:"resolved",at:start,kind:.wrong)
+    session.check(id:"b",state:"uncertain",at:start,kind:.vowel)
+    precondition(session.sessionMetrics(in:atlas)?.percent == 100)
+    session.check(id:"skip",state:"confirmed",at:.first(1007),kind:.skipped)
+    let skip = session.sessionMetrics(in:atlas)!
+    precondition(skip.correct == 4 && skip.evaluated == 4 + fatiha.verse(7).words.count)
+    session.feedback = .silent
+    precondition(session.sessionMetrics(in:atlas) == nil)
+    session.feedback = .visual
+    session.checks = false
+    precondition(session.sessionMetrics(in:atlas) == nil)
+    session.checks = true
+    session.finishSession()
+    for edition in Edition.allCases {
+        let pages = try Mushaf(directory:atlas.pdf.deletingLastPathComponent(),edition:edition)
+        session.begin(at:.first(109001),temporary:true)
+        var reading = try corpus.read(109)
+        for row in pages.pages.suffix(2) {
+            for p in row.map(\.position) where p.verse > 0 {
+                if reading.chapter.id != p.chapter { reading = try corpus.read(p.chapter) }
+                session.follow(p,spanStart:nil,in:reading)
+            }
+        }
+        session.check(id:"one",state:"confirmed",at:.first(112001),kind:.wrong)
+        precondition(session.sessionMetrics(in:pages)?.errorsPerPage == 0.5)
+        session.finishSession()
+    }
+    print("OK — erreurs par page, trois éditions, doublons, saut, rétraction et silence.")
+    let words = app.learning
+    let now = Date()
+    let a = Position(chapter:111,verse:3,index:1)
+    let same = Position(chapter:71,verse:25,index:4)
+    let b = Position.first(103001)
+    precondition(words.term(a) == words.term(same))
+    words.beginCards([a,b])
+    var run = WordRound([a,b])
+    run.answer(.again,learning:words,now:now)
+    precondition(words.difficult == [a] && run.current == b)
+    run.undo(learning:words)
+    precondition(words.difficult.isEmpty && run.current == a && words.nextDate(a) == nil)
+    run.answer(.again,learning:words,now:now)
+    run.answer(.good,learning:words,now:now)
+    precondition(run.retrying && run.current == a && run.firstTry == 1)
+    let snapshot = db.data(forKey:"words.progress")!
+    run.answer(.good,learning:words,now:now.addingTimeInterval(80))
+    precondition(run.current == nil && run.secondTry == 1 && run.missed == 0)
+    run.undo(learning:words)
+    run.answer(.again,learning:words)
+    precondition(run.current == nil && run.secondTry == 0 && run.missed == 1)
+    var free = WordRound([same,start],free:true)
+    free.answer(.again,learning:words)
+    free.answer(.good,learning:words)
+    free.undo(learning:words)
+    free.answer(.good,learning:words)
+    free.answer(.good,learning:words)
+    precondition(free.current == nil && free.secondTry == 1)
+    precondition(db.data(forKey:"words.progress") == snapshot && words.nextDate(start) == nil)
+    precondition(words.nextDate(same) == now.addingTimeInterval(60))
+    let copy = try Reader(corpus:corpus,defaults:db)
+    precondition(copy.learning.difficult == [a])
+    words.grade(same,.easy,now:now.addingTimeInterval(90))
+    precondition(words.difficult.isEmpty)
+    words.grade(start,.hard,now:now)
+    words.grade(start,.hard,now:now.addingTimeInterval(86400))
+    precondition(words.difficult == [start])
+    words.grade(b,.easy,now:now.addingTimeInterval(86400))
+    let stats = words.chapterCoverage([b,b,page[1]])
+    precondition(stats.known == 2 && stats.total == 3 && stats.percent == 66)
+    precondition(words.chapterCoverage([]).percent == 0)
+    print("OK — deuxième chance, annulation, entraînement sans écriture, difficulté et couverture.")
 }

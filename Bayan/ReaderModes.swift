@@ -60,7 +60,7 @@ struct ReaderDock: View {
                 else if translating && !voice.active { navigation }
                 else {
                     if voice.active && !reader.study.masked && !reader.study.exam {
-                        counters(horizontal:false).frame(maxWidth:112)
+                        counters(horizontal:false).frame(maxWidth:142)
                     }
                     if reader.study.masked {
                         HintBar(reader:reader,status:voice.state.status)
@@ -111,25 +111,30 @@ struct ReaderDock: View {
     }
 
     private func counters(horizontal:Bool) -> some View {
-        let amount = reader.study.sessionPages(in:reader.corpus.mushaf)
-        let pages = amount > 0 && amount < 0.01 ? "< 0,01" : (floor(amount*100+0.000001)/100).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier:"fr_FR")))
-        let count = reader.study.visibleSessionErrors
-        let layout = horizontal ? AnyLayout(HStackLayout(spacing:16)) : AnyLayout(VStackLayout(alignment:.leading,spacing:3))
-        return layout {
-            Label("\(pages) \(amount >= 2 ? "pages" : "page")",systemImage:"book.pages")
-                .accessibilityLabel("Environ \(pages) pages récitées dans cette séance")
-            if let count {
-                Label("\(count) \(count > 1 ? "erreurs" : "erreur")",systemImage:"exclamationmark.circle")
-                    .foregroundStyle(count > 0 ? (horizontal ? palette.berry : Palette.apricot) : (horizontal ? palette.accent : .white))
+        let metrics = reader.study.sessionMetrics(in:reader.corpus.mushaf)
+        let ink = horizontal ? palette.accent : Color.white
+        return HStack(spacing:8) {
+            if reader.study.visibleSessionErrors != nil {
+                let average = metrics.map { value in
+                    value.errorsPerPage > 0 && value.errorsPerPage < 0.1 ? "< 0,1" :
+                    value.errorsPerPage.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
+                } ?? "–"
+                Text("\(average) err./page")
+                    .accessibilityLabel("\(average) erreurs par page")
+                Rectangle().fill(ink.opacity(0.25)).frame(width:1,height:13)
+                Text(metrics.map { "\($0.percent) %" } ?? "– %")
+                    .foregroundStyle(horizontal ? palette.berry : Palette.apricot)
+                    .accessibilityLabel(metrics.map { "\($0.percent) pour cent de mots corrects" } ?? "En attente de récitation")
+            } else if !horizontal {
+                Image(systemName:"waveform")
             }
-            if horizontal {
-                Spacer(minLength:0)
+            if horizontal { Spacer(minLength:0) }
+            if horizontal || reader.study.visibleSessionErrors == nil {
                 Text(voice.startedAt,style:.timer).fixedSize()
             }
         }
         .font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit()
-        .foregroundStyle(horizontal ? palette.accent : .white)
-        .lineLimit(1).minimumScaleFactor(0.75)
+        .foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.78)
     }
 
     private func tool(_ title:String,icon:String,active:Bool) -> some View {
