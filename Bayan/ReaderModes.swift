@@ -60,7 +60,7 @@ struct ReaderDock: View {
                 else if translating && !voice.active { navigation }
                 else {
                     if voice.active && !reader.study.masked && !reader.study.exam {
-                        counters(horizontal:false).frame(maxWidth:142)
+                        counters(horizontal:false).frame(width:130)
                     }
                     if reader.study.masked {
                         HintBar(reader:reader,status:voice.state.status)
@@ -113,16 +113,18 @@ struct ReaderDock: View {
     private func counters(horizontal:Bool) -> some View {
         let metrics = reader.study.sessionMetrics(in:reader.corpus.mushaf)
         let ink = horizontal ? palette.accent : Color.white
-        return HStack(spacing:8) {
+        return HStack(spacing:6) {
             if reader.study.visibleSessionErrors != nil {
                 let average = metrics.map { value in
                     value.errorsPerPage > 0 && value.errorsPerPage < 0.1 ? "< 0,1" :
                     value.errorsPerPage.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
                 } ?? "–"
                 Text("\(average) err./page")
+                    .frame(width:horizontal ? nil : 79,alignment:.trailing)
                     .accessibilityLabel("\(average) erreurs par page")
                 Rectangle().fill(ink.opacity(0.25)).frame(width:1,height:13)
                 Text(metrics.map { "\($0.percent) %" } ?? "– %")
+                    .frame(width:horizontal ? nil : 38,alignment:.leading)
                     .foregroundStyle(horizontal ? palette.berry : Palette.apricot)
                     .accessibilityLabel(metrics.map { "\($0.percent) pour cent de mots corrects" } ?? "En attente de récitation")
             } else if !horizontal {
