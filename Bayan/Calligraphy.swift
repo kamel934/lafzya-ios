@@ -116,12 +116,12 @@ extension View {
         }
     }
 
-    func lafzyaSheet(_ palette:Palette) -> some View {
-        presentationCornerRadius(31)
-            .presentationDragIndicator(.visible)
-            .presentationBackground(palette.canvas)
-            .preferredColorScheme(palette.night ? .dark : .light)
-            .tint(palette.berry)
+    func lafzyaPage(_ palette:Palette) -> some View {
+        frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(palette.canvas.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible,for:.navigationBar)
+            .tint(palette.accent)
     }
 }
 
@@ -157,24 +157,6 @@ struct Evening: View {
                     .accessibilityHidden(true).allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius:23,style:.continuous))
-    }
-}
-
-struct SheetTitle: View {
-    let title:String
-    let palette:Palette
-    let close:()->Void
-    var body: some View {
-        HStack {
-            Text(title).font(.system(.title,design:.serif).bold()).accessibilityAddTraits(.isHeader)
-            Spacer(minLength:4)
-            Button(action:close) {
-                Image(systemName:"xmark").font(.system(size:14,weight:.semibold))
-                    .frame(width:34,height:34).background(palette.muted.opacity(0.09),in:Circle())
-                    .frame(width:44,height:44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Fermer sans appliquer")
-        }.padding(.leading,20).padding(.trailing,14).padding(.top,19).padding(.bottom,12)
-            .foregroundStyle(palette.accent)
     }
 }
 

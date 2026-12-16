@@ -103,7 +103,7 @@ struct StudySettings: View {
 struct KnownChapters: View {
     let reader: Reader
     @State private var query = ""
-    @State private var selected: Chapter?
+    @State private var selected: Int?
     private var study: Study { reader.study }
     private var palette: Palette { Palette(night: reader.night) }
 
@@ -127,7 +127,7 @@ struct KnownChapters: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(count == c.count ? "Décocher \(c.name)" : "Je connais \(c.name)")
-                        Button { selected = c } label: {
+                        Button { selected = c.id } label: {
                             HStack {
                                 Text("\(c.id) · \(c.name)").font(.body)
                                 Spacer()
@@ -141,37 +141,34 @@ struct KnownChapters: View {
         }
         .searchable(text: $query, prompt: "Retrouver une sourate")
         .navigationTitle("Sourates connues")
-        .sheet(item: $selected) { chapter in
-            NavigationStack {
-                List {
-                    Section {
-                        Toggle("Je connais toute la sourate", isOn: Binding(
-                            get: { study.count(chapter) == chapter.count },
-                            set: { study.setKnown(chapter, $0) }))
-                    }
-                    Section("Versets mémorisés") {
-                        ForEach(1...chapter.count, id: \.self) { n in
-                            HStack {
-                                Button {
-                                    let p = Position(chapter: chapter.id, verse: n, index: 0)
-                                    selected = nil
-                                    reader.open(chapter.id, at: p)
-                                } label: { Label("Verset \(n)", systemImage: "book") }
-                                    .buttonStyle(.borderless)
-                                Spacer()
-                                Toggle("Verset \(n) mémorisé", isOn: Binding(
-                                    get: { study.known(chapter.id, n) },
-                                    set: { study.setKnown(chapter, $0, verse: n) })).labelsHidden()
-                            }
+        .navigationDestination(item:$selected) { number in
+            let chapter = chapters[number-1]
+            List {
+                Section {
+                    Toggle("Je connais toute la sourate", isOn: Binding(
+                        get: { study.count(chapter) == chapter.count },
+                        set: { study.setKnown(chapter, $0) }))
+                }
+                Section("Versets mémorisés") {
+                    ForEach(1...chapter.count, id: \.self) { n in
+                        HStack {
+                            Button {
+                                let p = Position(chapter: chapter.id, verse: n, index: 0)
+                                reader.open(chapter.id, at: p)
+                            } label: { Label("Verset \(n)", systemImage: "book") }
+                                .buttonStyle(.borderless)
+                            Spacer()
+                            Toggle("Verset \(n) mémorisé", isOn: Binding(
+                                get: { study.known(chapter.id, n) },
+                                set: { study.setKnown(chapter, $0, verse: n) })).labelsHidden()
                         }
                     }
                 }
-                .navigationTitle(chapter.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button { selected = nil } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
-                .scrollContentBackground(.hidden).background(palette.canvas)
-            }.lafzyaSheet(palette)
-            .tint(palette.accent)
+            }
+            .navigationTitle(chapter.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .lafzyaPage(palette)
         }
     }
 

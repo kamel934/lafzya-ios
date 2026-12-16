@@ -53,6 +53,8 @@ capture ReponseTest -PageTest -Quiz -Manche
 capture Cartes -PageTest -Cartes -DeckDemo
 capture Seconde -PageTest -Cartes -Seconde
 capture Libre -PageTest -Cartes -Libre
+capture Tafsir -PageTest -Tafsir
+capture Lecture -PageTest -RetourLecture
 if [[ "${CAPTURES_COMPLETES:-0}" == "1" ]]; then
 capture Fixe -PageTest -Fixe
 capture Modes -PageTest -Modes

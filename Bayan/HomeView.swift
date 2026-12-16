@@ -39,13 +39,6 @@ struct HomeView: View {
     private var dashboard: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:17) {
-                HStack {
-                    LafzyaSignature(light:reader.night)
-                    Spacer()
-                    NavigationLink(value:Panel.options) {
-                        Image(systemName:"gearshape").font(.title2).frame(width:44,height:44)
-                    }.accessibilityLabel("Réglages")
-                }
                 Button { reader.panel = nil } label: {
                     ZStack(alignment:.leading) {
                         Horizon()
@@ -108,6 +101,19 @@ struct HomeView: View {
                 }
             }.padding(.horizontal,18).padding(.bottom)
         }.buttonStyle(.plain).foregroundStyle(palette.accent)
+        .navigationTitle("Accueil")
+        .toolbar {
+            ToolbarItem(placement:.principal) {
+                Image(reader.night ? "LafzyaTypeLight" : "LafzyaType")
+                    .resizable().scaledToFit().frame(width:96,height:32)
+                    .accessibilityLabel("Lafzya")
+            }
+            ToolbarItem(placement:.topBarTrailing) {
+                NavigationLink(value:Panel.options) {
+                    Image(systemName:"gearshape")
+                }.accessibilityLabel("Réglages")
+            }
+        }
     }
 
     private func shortcut(_ title:String,_ symbol:String,_ panel:Panel) -> some View {

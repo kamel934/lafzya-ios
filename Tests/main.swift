@@ -1023,3 +1023,32 @@ do {
     precondition(words.chapterCoverage([]).percent == 0)
     print("OK — deuxième chance, annulation, entraînement sans écriture, difficulté et couverture.")
 }
+
+do {
+    let name = "LafzyaNavigation-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName:name)!
+    defer { db.removePersistentDomain(forName:name) }
+    let app = try Reader(corpus:corpus,defaults:db)
+    let origin = Position(chapter:111,verse:3,index:1)
+    app.open(111,at:origin)
+    app.panel = .home
+    app.routes.append(.options)
+    precondition(app.panel == .home && app.routes == [.home,.options])
+    app.routes.removeLast()
+    precondition(app.routes == [.home])
+    app.routes.removeLast()
+    precondition(app.panel == nil && app.position == origin)
+    app.routes = [.home,.readingLog,.history]
+    app.open(71,at:.first(71012))
+    precondition(app.routes.isEmpty && app.position == .first(71012))
+    app.panel = .tafsir
+    app.selectInPanel(.first(71013))
+    precondition(app.routes == [.tafsir])
+    app.panel = nil
+    precondition(app.position == .first(71013))
+    app.routes = [.home,.readingLog]
+    let drill = Drill(first:origin,last:origin,hide:true)
+    app.launch(drill)
+    precondition(app.routes.isEmpty && app.pending?.first == origin && app.position == origin)
+    print("OK — retour au Moushaf, navigation imbriquée, tafsir et départ d’exercice.")
+}

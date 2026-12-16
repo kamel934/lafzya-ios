@@ -21,7 +21,13 @@ enum Panel: String, Identifiable {
     private(set) var reading: Reading
     private(set) var position: Position
     private(set) var saved: [SavedWord]
-    var panel: Panel?
+    // Le Moushaf reste à la racine. Vider le chemin depuis n’importe quel
+    // écran ramène directement au verset sélectionné.
+    var routes: [Panel] = []
+    var panel: Panel? {
+        get { routes.first }
+        set { routes = newValue.map { [$0] } ?? [] }
+    }
     var wantsGuide = false
     var pending: Drill?
     var locator: Position?

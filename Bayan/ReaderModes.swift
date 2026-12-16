@@ -12,7 +12,7 @@ struct ReaderDock: View {
     let focusedWord: Position?
     let translating: Bool
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
-    @State private var settings = false
+    @Binding var settings: Bool
     @State private var draftReciter = ""
     @State private var draftFirst = 1
     @State private var draftLast = 1
@@ -95,7 +95,7 @@ struct ReaderDock: View {
         .onChange(of:selectedMode) { _,item in
             if let item { selectedMode = nil; start(item) }
         }
-        .sheet(isPresented:$settings) { audioSettings }
+        .navigationDestination(isPresented:$settings) { audioSettings }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -251,7 +251,6 @@ struct ReaderDock: View {
 
     private var audioSettings: some View {
         VStack(spacing:0) {
-            SheetTitle(title:"Écouter",palette:palette) { settings = false }
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
                     StudyBanner(title:reader.reading.chapter.name,
@@ -280,7 +279,9 @@ struct ReaderDock: View {
                 settings = false
                 play(first,last,loops)
             }
-        }.foregroundStyle(palette.accent).presentationDetents([.height(620),.large]).lafzyaSheet(palette)
+        }.foregroundStyle(palette.accent)
+            .navigationTitle("Écouter")
+            .lafzyaPage(palette)
     }
 
     private func reciterRow(_ name:String,_ id:String) -> some View {

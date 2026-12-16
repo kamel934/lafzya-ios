@@ -39,7 +39,7 @@ struct QuizView: View {
             }
         }
         .navigationTitle(quiz.running ? "Test de mémoire" : "Test")
-        .interactiveDismissDisabled(quiz.running)
+        .navigationBarBackButtonHidden(quiz.running)
         .onAppear {
             if saved == nil {
                 saved = reader.position
@@ -89,7 +89,7 @@ struct QuizView: View {
                 }
             }
         }
-        .sheet(isPresented:$customizing) { preferences }
+        .navigationDestination(isPresented:$customizing) { preferences }
         .alert("Test",isPresented:Binding(get:{ note != nil },set:{ if !$0 { note = nil } })) {
             Button("Fermer",role:.cancel) {}
         } message: { Text(note ?? "") }
@@ -156,7 +156,7 @@ struct QuizView: View {
             config = next
             stored = (try? JSONEncoder().encode(next)) ?? Data()
             customizing = false
-        }.lafzyaSheet(palette)
+        }.navigationTitle("Réglages du test").lafzyaPage(palette)
     }
 
     private func suggestion(_ source:QuizSource,_ subtitle:String) -> some View {
@@ -384,11 +384,9 @@ private struct QuizPreferences: View {
     @State var draft: QuizConfig
     let palette: Palette
     let commit: (QuizConfig) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing:0) {
-            SheetTitle(title:"Réglages du test",palette:palette) { dismiss() }
             ScrollView {
                 VStack(alignment:.leading,spacing:13) {
                     StudyBanner(title:draft.durationTitle,detail:"\(draft.lineTitle) par passage · \(draft.temporary ? "Sans historique" : "Avec historique")",symbol:"target")

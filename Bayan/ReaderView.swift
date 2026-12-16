@@ -10,7 +10,7 @@ import AVFAudio
     @State private var expanded = false
     @State private var lensOpen = false
     @AppStorage("welcomeCompleted") private var welcomeCompleted = false
-    @State private var tryVoice = false
+    @State private var editingAudio = false
     @State private var safeInsets = EdgeInsets()
     @State private var choices = false
     @State private var selectedMode: ReaderMode?
@@ -19,13 +19,13 @@ import AVFAudio
     @AppStorage("showErrorMarks") private var showErrors = true
     private var chromeAnimation: Animation? { reduceMotion ? nil : .easeOut(duration:0.13) }
     private var canRead: Bool {
-        scenePhase == .active && welcomeCompleted && reader.panel == nil && !reader.study.masked && !reader.study.exam
+        scenePhase == .active && welcomeCompleted && !editingAudio && reader.panel == nil && !reader.study.masked && !reader.study.exam
     }
     private var translating: Bool { !reader.study.masked && (lensOpen || speaker.active || voice.state == .following) }
     private var palette: Palette { Palette(night: reader.night) }
     private var focusedWord: Position? { speaker.active ? (speaker.word == nil ? nil : reader.position) : reader.focusedWord(following: voice.state == .following) }
 
-    var body: some View {
+    private var page: some View {
         GeometryReader { area in
             let insets = expanded ? safeInsets : area.safeAreaInsets
             readingSurface
@@ -39,6 +39,7 @@ import AVFAudio
         .statusBarHidden(expanded)
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
         .background(palette.paper.ignoresSafeArea())
+        .foregroundStyle(Color(uiColor:palette.ink))
     }
 
     private var readingSurface: some View {
@@ -112,6 +113,28 @@ import AVFAudio
                 }.transition(.opacity)
             }
         }
+    }
+
+    var body: some View {
+        ZStack {
+            if welcomeCompleted {
+                NavigationStack(path:$reader.routes) {
+                    page
+                        .navigationTitle("Lecture")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.hidden,for:.navigationBar)
+                        .navigationDestination(for:Panel.self) { target in
+                            PanelView(reader:reader,panel:target)
+                        }
+                }
+            } else {
+                Welcome(reader:reader) { listen in
+                    welcomeCompleted = true
+                    if listen { voice.start(.anywhere,reader:reader) }
+                }
+            }
+        }
+        .tint(palette.accent)
         .task(id: canRead) {
             guard canRead else { reader.readLog.pause(); return }
             reader.readLog.resume()
@@ -150,6 +173,12 @@ import AVFAudio
             else if args.contains("-Cartes") { reader.panel = .vocabulary }
             else if args.contains("-Accueil") {
                 reader.panel = .home
+            } else if args.contains("-RetourLecture") {
+                reader.panel = .home
+                Task {
+                    try? await Task.sleep(for:.seconds(1))
+                    reader.panel = nil
+                }
             } else if args.contains("-Tafsir") {
                 reader.panel = .tafsir
             } else if args.contains("-Verset") {
@@ -191,35 +220,24 @@ import AVFAudio
             if phase == .background { speaker.stop(); voice.interrupt(reader); reader.learning.flushWords(); WidgetSync.send(reader) }
         }
         .onChange(of: reader.panel) { _, panel in
-            if panel != nil { choices = false; speaker.stop(); voice.stop() }
+            if panel != nil {
+                choices = false
+                expanded = false
+                speaker.stop()
+                voice.stop()
+            } else if reader.wantsGuide {
+                reader.wantsGuide = false
+                welcomeCompleted = false
+            } else {
+                beginPending()
+            }
         }
         .onDisappear { reader.readLog.pause(); speaker.stop(); voice.stop(); reader.learning.flushWords() }
-        .fullScreenCover(isPresented: Binding(get: { !welcomeCompleted }, set: { welcomeCompleted = !$0 }), onDismiss: {
-            if tryVoice {
-                tryVoice = false
-                voice.start(.anywhere, reader: reader)
-            }
-        }) {
-            Welcome(reader:reader) { listen in
-                tryVoice = listen
-                welcomeCompleted = true
-            }
-        }
-        .foregroundStyle(Color(uiColor: palette.ink))
-        .tint(palette.accent)
         .sensoryFeedback(.impact(weight: .light), trigger: reader.study.latest?.id) { _, value in
             value != nil && reader.study.feedback == .vibration && !reader.study.exam
         }
         .onChange(of: voice.active) { _, active in
             if !active { beginPending() }
-        }
-        .sheet(item: $reader.panel, onDismiss: {
-            if reader.wantsGuide { reader.wantsGuide = false; welcomeCompleted = false }
-            else { beginPending() }
-        }) { panel in
-            PanelView(reader: reader, panel: panel)
-                .lafzyaSheet(palette)
-                .presentationDetents(panel == .tafsir ? [.medium, .large] : [.large])
         }
         .alert("Sourate indisponible", isPresented: $reader.failed) {
             Button("Fermer", role: .cancel) {}
@@ -247,7 +265,7 @@ import AVFAudio
 
     private var dock: some View {
         ReaderDock(reader:reader, voice:voice, speaker:speaker, lensOpen:$lensOpen,
-                   showErrors:$showErrors, mode:mode, choices:$choices, selectedMode:$selectedMode, focusedWord:focusedWord, translating:translating)
+                   showErrors:$showErrors, mode:mode, choices:$choices, selectedMode:$selectedMode, focusedWord:focusedWord, translating:translating, settings:$editingAudio)
             .onChange(of:speaker.playhead) { _, head in
                 guard let head, speaker.active else { return }
                 let fallback = Position(chapter:head.chapter,verse:head.verse,index:0)

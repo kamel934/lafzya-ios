@@ -32,6 +32,7 @@ struct WordCardsHome: View {
     let reader: Reader
     @State private var options = false
     @State private var started = false
+    @State private var loaded = false
     @State private var deck = [Position]()
     @State private var round = WordRound()
     @State private var deckTitle = "Mes cartes"
@@ -53,22 +54,23 @@ struct WordCardsHome: View {
     }
 
     var body: some View {
-        VStack(spacing:0) {
-            if started {
-                reviewHeader
-                TimelineView(.periodic(from:.now,by:1)) { context in
-                    content(at:context.date)
-                }
-            } else {
-                ScrollView {
-                    TimelineView(.periodic(from:.now,by:20)) { context in
-                        library(at:context.date)
-                    }
-                }
+        ScrollView {
+            TimelineView(.periodic(from:.now,by:20)) { context in
+                library(at:context.date)
             }
-            if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").font(.footnote).foregroundStyle(.red) }
-        }.foregroundStyle(ink).tint(palette.berry).background(palette.canvas)
+            saveWarning
+        }
+        .foregroundStyle(ink).tint(palette.berry).background(palette.canvas)
+        .navigationTitle("Vocabulaire")
+        .toolbar {
+            ToolbarItem(placement:.topBarTrailing) {
+                Button { options.toggle() } label: { Image(systemName:"slider.horizontal.3") }
+                    .accessibilityLabel("Rythme des cartes")
+            }
+        }
         .onAppear {
+            guard !loaded else { return }
+            loaded = true
             let targets = Set(reader.course.keys)
             let acquired = reader.study.memorized
             program = words.deck(in:reader.corpus.mushaf,keys:targets)
@@ -112,9 +114,14 @@ struct WordCardsHome: View {
             #endif
         }
         .onChange(of:chapter) { _,n in loadChapter(n) }
-        .sheet(isPresented:$browser) {
-            DeckBrowser(reader:reader,deck:deck,title:deckTitle).lafzyaSheet(palette)
+        .navigationDestination(isPresented:$browser) {
+            DeckBrowser(reader:reader,deck:deck,title:deckTitle).lafzyaPage(palette)
         }
+        .navigationDestination(isPresented:$started) { studyPage }
+    }
+
+    @ViewBuilder private var saveWarning: some View {
+        if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").font(.footnote).foregroundStyle(.red) }
     }
 
     private func loadChapter(_ n:Int) {
@@ -182,14 +189,6 @@ struct WordCardsHome: View {
         let count = words.counts(daily,now:now)
         let ch = reader.corpus.chapters[chapter-1]
         return VStack(alignment:.leading,spacing:13) {
-            HStack(spacing:10) {
-                Text("Vocabulaire").font(.system(.title3,design:.serif).weight(.semibold))
-                Spacer()
-                Button { options.toggle() } label: {
-                    Image(systemName:"slider.horizontal.3").font(.subheadline.weight(.semibold))
-                        .frame(width:44,height:44).contentShape(Rectangle())
-                }.accessibilityLabel("Rythme des cartes")
-            }
             if options {
                 VStack(alignment:.leading,spacing:6) {
                     Stepper("\(words.limit) nouveautés par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30)
@@ -353,26 +352,31 @@ struct WordCardsHome: View {
         started = true
     }
 
-    private var reviewHeader:some View {
-        VStack(spacing:4) {
-            HStack {
-                Button { started = false; revealed = nil } label: {
-                    Image(systemName:"chevron.left").frame(width:44,height:44)
-                }.accessibilityLabel("Paquets")
-                Spacer()
+    private var studyPage: some View {
+        VStack(spacing:0) {
+            ProgressView(value:Double(round.progress),total:Double(max(1,round.total)))
+                .tint(palette.berry).padding(.horizontal,16).padding(.top,6)
+            TimelineView(.periodic(from:.now,by:1)) { context in
+                content(at:context.date)
+            }
+            saveWarning
+        }
+        .foregroundStyle(ink).lafzyaPage(palette)
+        .toolbar {
+            ToolbarItem(placement:.principal) {
                 VStack(spacing:2) {
                     Text(round.retrying && round.current != nil ? "Deuxième chance" : deckTitle)
                         .font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text("\(round.free ? "Libre · " : "")\(round.progress) / \(round.total) cartes")
                         .font(.caption).foregroundStyle(palette.muted)
                 }
-                Spacer()
+            }
+            ToolbarItem(placement:.topBarTrailing) {
                 Button { round.undo(learning:words); revealed = nil } label: {
-                    Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
+                    Image(systemName:"arrow.uturn.backward")
                 }.disabled(!round.canUndo).accessibilityLabel("Annuler la dernière réponse")
-            }.font(.subheadline)
-            ProgressView(value:Double(round.progress),total:Double(max(1,round.total))).tint(palette.berry)
-        }.padding(.horizontal,16)
+            }
+        }
     }
 
     @ViewBuilder private func content(at now:Date) -> some View {
@@ -515,7 +519,6 @@ private struct DeckBrowser:View {
     let reader:Reader
     let deck:[Position]
     let title:String
-    @Environment(\.dismiss) private var dismiss
     @State private var filter:Learning.Phase?
     @State private var query = ""
     @State private var sort = 0
@@ -546,46 +549,44 @@ private struct DeckBrowser:View {
     }
 
     var body:some View {
-        NavigationStack {
-            VStack(spacing:0) {
-                HStack {
-                    Menu {
-                        Button("Toutes") { filter = nil }
-                        ForEach(Learning.Phase.allCases,id:\.self) { phase in
-                            Button(phase.rawValue) { filter = phase }
+        VStack(spacing:0) {
+            HStack {
+                Menu {
+                    Button("Toutes") { filter = nil }
+                    ForEach(Learning.Phase.allCases,id:\.self) { phase in
+                        Button(phase.rawValue) { filter = phase }
+                    }
+                } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
+                Spacer()
+                Picker("Trier",selection:$sort) {
+                    Text("Fréquence").tag(0)
+                    Text("Échéance").tag(1)
+                    Text("Ordre du Coran").tag(2)
+                }.pickerStyle(.menu)
+            }.font(.footnote.weight(.medium)).padding(.horizontal,16).frame(minHeight:43)
+            let items = visible
+            if items.isEmpty {
+                if loading { ProgressView().frame(maxHeight:.infinity) }
+                else { ContentUnavailableView("Aucune carte",systemImage:"rectangle.stack",description:Text("Essaie une autre catégorie ou un autre mot.")) }
+            } else {
+                List(items) { item in
+                    HStack(spacing:12) {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(item.french).font(.subheadline.weight(.medium))
+                            Text("\(reader.corpus.chapters[item.p.chapter-1].name) · \(item.p.verse) · \(item.count) \(item.count == 1 ? "occurrence" : "occurrences")").font(.caption2).foregroundStyle(palette.muted)
+                            HStack(spacing:5) {
+                                Text(item.phase.rawValue)
+                                if let due = item.due { Text(due,style:.relative) }
+                            }.font(.caption2).foregroundStyle(palette.berry)
                         }
-                    } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
-                    Spacer()
-                    Picker("Trier",selection:$sort) {
-                        Text("Fréquence").tag(0)
-                        Text("Échéance").tag(1)
-                        Text("Ordre du Coran").tag(2)
-                    }.pickerStyle(.menu)
-                }.font(.footnote.weight(.medium)).padding(.horizontal,16).frame(minHeight:43)
-                let items = visible
-                if items.isEmpty {
-                    if loading { ProgressView().frame(maxHeight:.infinity) }
-                    else { ContentUnavailableView("Aucune carte",systemImage:"rectangle.stack",description:Text("Essaie une autre catégorie ou un autre mot.")) }
-                } else {
-                    List(items) { item in
-                        HStack(spacing:12) {
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(item.french).font(.subheadline.weight(.medium))
-                                Text("\(reader.corpus.chapters[item.p.chapter-1].name) · \(item.p.verse) · \(item.count) \(item.count == 1 ? "occurrence" : "occurrences")").font(.caption2).foregroundStyle(palette.muted)
-                                HStack(spacing:5) {
-                                    Text(item.phase.rawValue)
-                                    if let due = item.due { Text(due,style:.relative) }
-                                }.font(.caption2).foregroundStyle(palette.berry)
-                            }
-                            Spacer(minLength:0)
-                            Text(item.arabic).font(.custom(Typeface.hafs,fixedSize:25))
-                        }.padding(.vertical,3)
-                    }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
-                }
-            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .searchable(text:$query,prompt:"Arabe ou français")
-                .toolbar { Button { dismiss() } label: { Image(systemName:"xmark") }.accessibilityLabel("Fermer") }
-        }.task { await load() }
+                        Spacer(minLength:0)
+                        Text(item.arabic).font(.custom(Typeface.hafs,fixedSize:25))
+                    }.padding(.vertical,3)
+                }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+            }
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .searchable(text:$query,prompt:"Arabe ou français")
+            .task { await load() }
     }
 
     @MainActor private func load() async {

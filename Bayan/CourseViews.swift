@@ -63,13 +63,12 @@ struct CourseView: View {
                 dashboard
             }
         }
+        .navigationTitle("Mon programme")
         .onAppear { reader.refreshCourse() }
-        .sheet(isPresented:$edit) {
-            NavigationStack {
-                CourseWizard(reader:reader) { edit = false }
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Annuler") { edit = false } } }
-            }.lafzyaSheet(Palette(night:reader.night))
+        .navigationDestination(isPresented:$edit) {
+            CourseWizard(reader:reader) { edit = false }
+                .navigationTitle("Modifier mon programme")
+                .lafzyaPage(Palette(night:reader.night))
         }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
@@ -81,7 +80,6 @@ struct CourseView: View {
     private var dashboard: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                Text("Mon programme").font(.system(.title,design:.serif).bold())
                 if let plan = course.settings {
                     let done = reader.study.memorized.intersection(course.keys).count
                     VStack(alignment:.leading,spacing:13) {
@@ -177,16 +175,14 @@ private struct CourseWizard: View {
                         Image(systemName:"arrow.left").frame(width:44,height:44).background(palette.panel,in:Circle())
                     }.accessibilityLabel("Question précédente")
                 }
-                Text("MON PROGRAMME").font(.caption.bold()).tracking(1.6).foregroundStyle(palette.berry)
-                Spacer()
-                Text("Étape \(step+1) sur 4").monospacedDigit().font(.subheadline.bold()).foregroundStyle(palette.berry)
+                HStack(spacing:5) {
+                    ForEach(0..<4,id:\.self) { i in
+                        Capsule().fill(i <= step ? palette.berry : palette.muted.opacity(0.16)).frame(height:4)
+                    }
+                }.accessibilityHidden(true)
+                Text("Étape \(step+1) sur 4").monospacedDigit().font(.footnote.bold()).foregroundStyle(palette.berry)
                     .accessibilityLabel("Question \(step + 1) sur 4")
             }.frame(minHeight:44).padding(.horizontal,18)
-            HStack(spacing:6) {
-                ForEach(0..<4,id:\.self) { i in
-                    Capsule().fill(i <= step ? palette.berry : palette.muted.opacity(0.16)).frame(height:5)
-                }
-            }.padding(.horizontal,18).padding(.vertical,10).accessibilityHidden(true)
             if step == 0 {
                 questionTitle.padding(.horizontal,18).padding(.top,12).padding(.bottom,5)
             }

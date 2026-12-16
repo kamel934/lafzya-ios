@@ -6,28 +6,9 @@ struct PanelView: View {
     private var palette: Palette { Palette(night: reader.night) }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                screen(panel)
-            }
-            .navigationDestination(for: Panel.self) { target in
-                screen(target)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .background(palette.canvas)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    if !reader.quiz.running {
-                        Button { reader.panel = nil } label: { Image(systemName:"xmark").font(.subheadline.weight(.semibold)) }
-                            .accessibilityLabel("Fermer")
-                    }
-                }
-            }
+        screen(panel)
             .scrollContentBackground(.hidden)
-            .background(palette.canvas)
-        }
-        .tint(palette.accent)
+            .lafzyaPage(palette)
     }
 
     @ViewBuilder private func screen(_ route: Panel) -> some View {
