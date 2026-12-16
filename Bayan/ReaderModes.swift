@@ -97,15 +97,13 @@ struct ReaderDock: View {
         }
         .navigationDestination(isPresented:$settings) { audioSettings }
         #if DEBUG && targetEnvironment(simulator)
-        .onAppear {
-            let args = ProcessInfo.processInfo.arguments
-            choices = args.contains("-Modes")
-            if args.contains("-Ecoute") {
-                draftFirst = 1
-                draftLast = reader.reading.chapter.count
-                draftReciter = reciter
-                settings = true
-            }
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-Ecoute") else { return }
+            do { try await Task.sleep(for:.milliseconds(400)) } catch { return }
+            draftFirst = 1
+            draftLast = reader.reading.chapter.count
+            draftReciter = reciter
+            settings = true
         }
         #endif
     }

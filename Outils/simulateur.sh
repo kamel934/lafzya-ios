@@ -32,7 +32,10 @@ capture() {
     local name=$1
     shift
     xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@"
-    sleep 7
+    case "$name" in
+        Ecoute|Explorer) sleep 14 ;;
+        *) sleep 9 ;;
+    esac
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }

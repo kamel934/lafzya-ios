@@ -36,7 +36,11 @@ struct WordCardsHome: View {
     @State private var deck = [Position]()
     @State private var round = WordRound()
     @State private var deckTitle = "Mes cartes"
-    @State private var browser = false
+    private struct BrowserSelection: Hashable {
+        let title: String
+        let cards: [Position]
+    }
+    @State private var browser: BrowserSelection?
     @State private var chapter = 1
     @State private var program = [Position]()
     @State private var known = [Position]()
@@ -78,14 +82,15 @@ struct WordCardsHome: View {
             var used = Set(program.map(words.term))
             priority = program + known.filter { used.insert(words.term($0)).inserted }
             chapter = reader.position.chapter
-            loadChapter(chapter)
+            let initialCards = cardsForChapter(reader.position.chapter)
+            sourate = initialCards
             #if DEBUG && targetEnvironment(simulator)
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-Carte") || args.contains("-Recto") {
                 open("Al-Masad",positions:reader.vocabulary(for:[111003,111004]))
                 if args.contains("-Carte") { revealed = round.current }
             } else if args.contains("-Seconde") || args.contains("-Libre") {
-                let demo = Array(sourate.prefix(3))
+                let demo = Array(initialCards.prefix(3))
                 if demo.count == 3 {
                     deckTitle = "Al-Masad"
                     deck = demo
@@ -100,7 +105,7 @@ struct WordCardsHome: View {
                 let demo = Array(program.prefix(7).reversed())
                 if demo.count == 7 {
                     words.limit = 10
-                    for p in sourate.prefix(3) {
+                    for p in initialCards.prefix(3) {
                         words.grade(p,.easy,now:Date().addingTimeInterval(-86400))
                         words.grade(p,.easy)
                     }
@@ -110,12 +115,12 @@ struct WordCardsHome: View {
                         words.grade(p,i >= 4 ? .again : .good,now:Date().addingTimeInterval(offset))
                     }
                 }
-            } else if args.contains("-Explorer") { explore("Al-Masad",sourate) }
+            } else if args.contains("-Explorer") { explore("Al-Masad",initialCards) }
             #endif
         }
-        .onChange(of:chapter) { _,n in loadChapter(n) }
-        .navigationDestination(isPresented:$browser) {
-            DeckBrowser(reader:reader,deck:deck,title:deckTitle).lafzyaPage(palette)
+        .onChange(of:chapter) { _,n in sourate = cardsForChapter(n) }
+        .navigationDestination(item:$browser) { selection in
+            DeckBrowser(reader:reader,deck:selection.cards,title:selection.title).lafzyaPage(palette)
         }
         .navigationDestination(isPresented:$started) { studyPage }
     }
@@ -124,7 +129,7 @@ struct WordCardsHome: View {
         if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").font(.footnote).foregroundStyle(.red) }
     }
 
-    private func loadChapter(_ n:Int) {
+    private func cardsForChapter(_ n:Int) -> [Position] {
         let positions = reader.corpus.mushaf.pages.flatMap { row in
             row.compactMap { region -> Position? in
                 let p = region.position
@@ -133,7 +138,7 @@ struct WordCardsHome: View {
         }
         var seen = Set<Int>()
         occurrences = positions
-        sourate = positions.filter { seen.insert(words.term($0)).inserted }
+        return positions.filter { seen.insert(words.term($0)).inserted }
     }
 
     private var chapterProgress: some View {
@@ -321,9 +326,7 @@ struct WordCardsHome: View {
     }
 
     private func explore(_ title:String,_ positions:[Position]) {
-        deckTitle = title
-        deck = positions
-        browser = true
+        browser = BrowserSelection(title:title,cards:positions)
     }
 
     private func open(_ title:String,positions:[Position]) {
@@ -586,7 +589,7 @@ private struct DeckBrowser:View {
             }
         }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .searchable(text:$query,prompt:"Arabe ou français")
-            .task { await load() }
+            .task(id:deck) { await load() }
     }
 
     @MainActor private func load() async {
