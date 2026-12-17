@@ -1056,3 +1056,32 @@ do {
     precondition(search.count > 1 && Array(search.reversed()) == corpus.chapterList(descending:true,query:"al").map(\.id))
     print("OK — catalogue partagé, ordre des 114 sourates et recherche par numéro ou nom.")
 }
+
+do {
+    let name = "LafzyaMicrophone-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName:name)!
+    defer { db.removePersistentDomain(forName:name) }
+    let initial = try Reader(corpus:corpus,defaults:db)
+    precondition(initial.translateWhileReciting)
+    precondition(initial.showsTranslation(manual:false,playback:false,microphone:.following))
+    for phase in [ListeningState.off,.preparing,.searching,.ambiguous,.stopping] {
+        precondition(!initial.showsTranslation(manual:false,playback:false,microphone:phase))
+    }
+    initial.translateWhileReciting = false
+    let restored = try Reader(corpus:corpus,defaults:db)
+    precondition(!restored.translateWhileReciting)
+    for manual in [true,false] {
+        precondition(!restored.showsTranslation(manual:manual,playback:false,microphone:.following))
+    }
+    precondition(restored.focusedWord(following:true) == restored.position)
+    precondition(restored.showsTranslation(manual:true,playback:false,microphone:.off))
+    precondition(restored.showsTranslation(manual:false,playback:true,microphone:.off))
+    restored.translateWhileReciting = true
+    restored.toggleMask()
+    precondition(!restored.showsTranslation(manual:false,playback:false,microphone:.following))
+    restored.toggleMask()
+    precondition(restored.showsTranslation(manual:false,playback:false,microphone:.following))
+    restored.study.begin(at:restored.position,exam:true)
+    precondition(!restored.showsTranslation(manual:true,playback:false,microphone:.following))
+    print("OK — français au micro, persistance, suivi arabe, traduction manuelle, écoute, masquage et test.")
+}

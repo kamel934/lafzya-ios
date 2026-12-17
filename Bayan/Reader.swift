@@ -38,8 +38,18 @@ enum Panel: String, Identifiable {
         following ? position : selectedWord
     }
 
+    func showsTranslation(manual: Bool, playback: Bool, microphone: ListeningState) -> Bool {
+        guard !study.masked, !study.exam else { return false }
+        if playback { return true }
+        if microphone == .off { return manual }
+        return microphone == .following && translateWhileReciting
+    }
+
     func clearWordSelection() { selectedWord = nil }
     var failed = false
+    var translateWhileReciting: Bool {
+        didSet { defaults.set(translateWhileReciting, forKey: "reader.translateWhileReciting") }
+    }
     var tajwid: Bool { didSet { defaults.set(tajwid, forKey: "tajwid") } }
     var night: Bool { didSet { defaults.set(night, forKey: "night") } }
     var size: Double { didSet { defaults.set(size, forKey: "size") } }
@@ -66,6 +76,7 @@ enum Panel: String, Identifiable {
             active.mushaf.page(of: $0) != nil && seen.insert($0.chapter).inserted
         }.prefix(7))
         saved = (try? decoder.decode([SavedWord].self, from: defaults.data(forKey: "saved") ?? Data())) ?? []
+        translateWhileReciting = defaults.object(forKey: "reader.translateWhileReciting") as? Bool ?? true
         tajwid = defaults.bool(forKey: "tajwid")
         night = defaults.bool(forKey: "night")
         size = min(46, max(24, defaults.object(forKey: "size") as? Double ?? 32))

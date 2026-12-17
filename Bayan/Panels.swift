@@ -86,8 +86,9 @@ struct PanelView: View {
                     : "Cette édition ne signale pas le tafkhim. La calligraphie change légèrement avec le tajwid, les lignes restent en place.")
             }
             Section("Gestes") {
-                Label("En mode masqué, Mot révèle le prochain mot, Verset dévoile la suite jusqu’à la fin du verset.", systemImage: "text.word.spacing")
-                  Label("Touchez l’œil pour masquer les versets. Le micro révèle le passage au fil de votre voix.", systemImage: "eye")
+                Label("En mode masqué, la flèche simple dévoile un mot et la double flèche dévoile la fin du verset.", systemImage: "chevron.left.2")
+                Label("Le surligneur affiche ou masque les erreurs.", systemImage: "highlighter")
+                Label("Touchez l’œil pour masquer les versets. Le micro révèle le passage au fil de votre voix.", systemImage: "eye")
                   Label("Glissez vers la droite pour avancer, puis relâchez ou revenez en arrière. Pincez pour zoomer.", systemImage: "book")
                 Label("Maintenez le bouton du mode pour écouter, réciter ou passer un test.", systemImage: "mic.fill")
                 Label("Maintenez le doigt sur un mot pour lire son sens.", systemImage: "hand.tap")

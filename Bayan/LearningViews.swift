@@ -2,15 +2,17 @@ import SwiftUI
 import WidgetKit
 struct ExtrasSettings: View {
     @Bindable var learning: Learning
+    @Binding var translateWhileReciting: Bool
     @State private var confirm = false
     @State private var result: String?
     var body: some View {
         Section {
+            Toggle("Traduction pendant la récitation", isOn:$translateWhileReciting)
             Picker("Sens des mots", selection: $learning.mode) {
                 ForEach(MeaningMode.allCases, id:\.self) { Text($0.rawValue).tag($0) }
             }
-        } footer: {
-            Text("« Mots à apprendre » masque les expressions déjà maîtrisées. Touchez le bandeau pour afficher le verset complet.")
+        } header: { Text("Traduction") } footer: {
+            Text("La traduction reste accessible par appui long et pendant l’écoute. « Mots à apprendre » masque les expressions déjà maîtrisées. Touchez le bandeau pour afficher le verset complet.")
         }
         Section {
             Toggle("Garder les extraits d’erreurs", isOn: $learning.keepAudio)

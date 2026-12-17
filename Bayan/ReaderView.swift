@@ -21,7 +21,9 @@ import AVFAudio
     private var canRead: Bool {
         scenePhase == .active && welcomeCompleted && !editingAudio && reader.panel == nil && !reader.study.masked && !reader.study.exam
     }
-    private var translating: Bool { !reader.study.masked && (lensOpen || speaker.active || voice.state == .following) }
+    private var translating: Bool {
+        reader.showsTranslation(manual:lensOpen, playback:speaker.active, microphone:voice.state)
+    }
     private var palette: Palette { Palette(night: reader.night) }
     private var focusedWord: Position? { speaker.active ? (speaker.word == nil ? nil : reader.position) : reader.focusedWord(following: voice.state == .following) }
 
@@ -170,6 +172,7 @@ import AVFAudio
                 reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[])
             }
             if args.contains("-Modes") { choices = true }
+            else if args.contains("-Reglages") { reader.panel = .options }
             else if args.contains("-Programme") { reader.panel = .program }
             else if args.contains("-Quiz") { reader.panel = .quiz }
             else if args.contains("-Cartes") { reader.panel = .vocabulary }

@@ -65,7 +65,7 @@ struct ReaderDock: View {
 
     @ViewBuilder private var contextLine: some View {
         if reader.study.exam {
-            Text(voice.startedAt,style:.timer).font(.footnote.monospacedDigit()).fixedSize()
+            Color.clear
         } else if reader.study.masked {
             RevealBar(reader:reader)
         } else if translating {
@@ -77,75 +77,82 @@ struct ReaderDock: View {
                 Text(reader.position.verse == 0 ? reader.reading.chapter.name : "Verset \(reader.position.verse) sur \(reader.reading.chapter.count)")
                     .lineLimit(1).minimumScaleFactor(0.8)
                 ProgressView(value:Double(reader.position.verse),total:Double(reader.reading.chapter.count))
-                    .tint(palette.berry).frame(maxWidth:112).accessibilityHidden(true)
-                Spacer(minLength:0)
-                Image(systemName:"clock")
-                Text(ReadingLog.elapsed(reader.readLog.todaySeconds))
+                    .tint(palette.berry).accessibilityHidden(true)
             }
             .font(.caption.weight(.medium)).monospacedDigit()
             .padding(.horizontal,18).foregroundStyle(palette.muted)
         }
     }
 
-    private var readingControls: some View {
-        Group {
+    @ViewBuilder private var readingControls: some View {
+        if !reader.study.exam {
             Button { showErrors.toggle() } label: {
-                VStack(spacing:2) {
-                    tool("Erreurs",icon:"highlighter",active:showErrors)
-                    if voice.active && reader.study.visibleSessionErrors != nil {
-                        counters
-                    }
-                }
-                .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
-            }.accessibilityValue(showErrors ? "Surlignées" : "Masquées")
-            Divider().frame(height:24)
+                tool("highlighter",active:showErrors)
+            }
+            .accessibilityLabel("Surligner les erreurs")
+            .accessibilityValue(showErrors ? "Activé" : "Désactivé")
             Button {
                 lensOpen = false
                 if !reader.study.masked && voice.state == .following {
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
                 } else { reader.toggleMask() }
             } label: {
-                VStack(spacing:2) {
-                    tool(reader.study.masked ? "Afficher" : "Masquer",
-                         icon:reader.study.masked ? "eye" : "eye.slash",active:false)
-                        .contentTransition(.opacity)
-                        .animation(reduced ? nil : .easeOut(duration:0.12),value:reader.study.masked)
-                    if voice.active && !reader.study.exam {
-                        HStack(spacing:5) {
-                            Image(systemName:"waveform")
-                            Text(voice.startedAt,style:.timer).fixedSize()
-                        }.font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
-                    }
-                }
-                .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                tool(reader.study.masked ? "eye" : "eye.slash")
+                    .contentTransition(.opacity)
+                    .animation(reduced ? nil : .easeOut(duration:0.12),value:reader.study.masked)
             }
-        }.disabled(reader.study.exam)
+            .accessibilityLabel(reader.study.masked ? "Afficher les versets" : "Masquer les versets")
+        }
+        if voice.active && reader.study.visibleSessionErrors != nil {
+            counters.frame(maxWidth:.infinity)
+        } else {
+            Spacer(minLength:0)
+        }
+        if voice.active {
+            Text(voice.startedAt,style:.timer)
+                .font(.system(size:15,weight:.semibold,design:.rounded)).monospacedDigit()
+                .fixedSize().accessibilityLabel("Durée de la récitation")
+                .accessibilityValue(Text(voice.startedAt,style:.timer))
+        } else if !reader.study.exam {
+            Label(ReadingLog.elapsed(reader.readLog.todaySeconds),systemImage:"clock")
+                .font(.footnote.monospacedDigit()).foregroundStyle(palette.muted)
+                .accessibilityLabel("Temps de lecture aujourd’hui")
+                .accessibilityValue(ReadingLog.elapsed(reader.readLog.todaySeconds))
+        }
     }
 
     private var counters: some View {
         let metrics = reader.study.sessionMetrics(in:reader.corpus.mushaf)
-        return HStack(spacing:5) {
-            let average = metrics.map { value in
-                value.errorsPerPage > 0 && value.errorsPerPage < 0.1 ? "< 0,1" :
-                value.errorsPerPage.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
-            } ?? "–"
-            Text("\(average) err./page").accessibilityLabel("\(average) erreurs par page")
-            Rectangle().fill(palette.rule).frame(width:1,height:11)
-            Text(metrics.map { "\($0.percent) %" } ?? "– %")
-                .foregroundStyle(palette.berry)
-                .accessibilityLabel(metrics.map { "\($0.percent) pour cent de mots corrects" } ?? "En attente de récitation")
+        let average = metrics.map { value in
+            value.errorsPerPage > 0 && value.errorsPerPage < 0.1 ? "< 0,1" :
+            value.errorsPerPage.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
+        } ?? "–"
+        let errors = HStack(alignment:.firstTextBaseline,spacing:4) {
+            Text(average)
+            Text("err./page").font(.system(size:12,weight:.medium)).foregroundStyle(palette.muted)
         }
-        .font(.system(size:12,weight:.medium,design:.rounded)).monospacedDigit()
-        .foregroundStyle(palette.muted).lineLimit(1).minimumScaleFactor(0.78)
+        .accessibilityElement(children:.ignore).accessibilityLabel("\(average) erreurs par page")
+        let accuracy = Text(metrics.map { "\($0.percent) %" } ?? "– %")
+            .foregroundStyle(palette.berry)
+            .accessibilityLabel(metrics.map { "\($0.percent) pour cent de mots corrects" } ?? "En attente de récitation")
+        return ViewThatFits(in:.horizontal) {
+            HStack(spacing:8) {
+                errors
+                Rectangle().fill(palette.rule).frame(width:1,height:16)
+                accuracy
+            }.fixedSize()
+            VStack(spacing:1) { errors; accuracy }.minimumScaleFactor(0.82)
+        }
+        .font(.system(size:16,weight:.semibold,design:.rounded)).monospacedDigit().lineLimit(1)
     }
 
-    private func tool(_ title:String,icon:String,active:Bool) -> some View {
-        HStack(spacing:7) {
-            Image(systemName:icon).font(.system(size:16,weight:.semibold))
-                .foregroundStyle(active ? palette.berry : palette.accent)
-            Text(title).font(.subheadline.weight(.semibold))
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
+    private func tool(_ symbol:String,active:Bool = false) -> some View {
+        Image(systemName:symbol)
+            .font(.system(size:19,weight:.medium))
+            .foregroundStyle(active ? palette.berry : palette.accent)
+            .frame(width:40,height:40)
+            .background(active ? palette.selection : palette.panel,in:Circle())
+            .frame(width:44,height:44).contentShape(Rectangle())
     }
 
     private func start(_ item:ReaderMode) {

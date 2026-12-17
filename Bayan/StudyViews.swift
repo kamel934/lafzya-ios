@@ -24,8 +24,8 @@ struct RevealBar: View {
                     .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(palette.muted)
                     .accessibilityLabel("Sourate \(p.chapter), verset \(p.verse)")
                 Spacer(minLength:0)
-                revealButton("Mot",.word,"Dévoiler le prochain mot")
-                revealButton("Verset",.verse,"Dévoiler jusqu’à la fin du verset masqué")
+                revealButton(.word,"Dévoiler le prochain mot")
+                revealButton(.verse,"Dévoiler jusqu’à la fin du verset masqué")
             } else {
                 Text("Fin du Coran").font(.subheadline).foregroundStyle(palette.muted)
                 Spacer()
@@ -33,17 +33,12 @@ struct RevealBar: View {
         }.padding(.horizontal,18)
     }
 
-    private func revealButton(_ label: String, _ choice: Reveal, _ hint: String) -> some View {
+    private func revealButton(_ choice: Reveal, _ hint: String) -> some View {
         Button { reader.disclose(choice) } label: {
-            HStack(spacing:6) {
-                Image(systemName:choice == .word ? "chevron.left" : "chevron.left.2")
-                    .font(.caption.bold()).foregroundStyle(palette.berry)
-                Text(label).font(.footnote.weight(.semibold))
-            }
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal,12).frame(minHeight:32)
-            .background(palette.panel,in:Capsule())
-            .frame(minHeight:44).contentShape(Rectangle())
+            Image(systemName:choice == .word ? "chevron.left" : "chevron.left.2")
+                .font(.system(size:17,weight:.semibold)).foregroundStyle(palette.berry)
+                .frame(width:48,height:36).background(palette.panel,in:Capsule())
+                .frame(height:44).contentShape(Rectangle())
         }.accessibilityLabel(hint)
     }
 }
@@ -53,7 +48,7 @@ struct StudySettings: View {
     @Bindable var study: Study
 
     var body: some View {
-        ExtrasSettings(learning: reader.learning)
+        ExtrasSettings(learning: reader.learning, translateWhileReciting: $reader.translateWhileReciting)
         Section {
             Toggle("Erreurs et oublis", isOn: $study.checks)
             if study.checks {
