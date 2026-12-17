@@ -91,17 +91,6 @@ struct ReaderDock: View {
             }
             .accessibilityLabel("Surligner les erreurs")
             .accessibilityValue(showErrors ? "Activé" : "Désactivé")
-            Button {
-                lensOpen = false
-                if !reader.study.masked && voice.state == .following {
-                    reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
-                } else { reader.toggleMask() }
-            } label: {
-                tool(reader.study.masked ? "eye" : "eye.slash")
-                    .contentTransition(.opacity)
-                    .animation(reduced ? nil : .easeOut(duration:0.12),value:reader.study.masked)
-            }
-            .accessibilityLabel(reader.study.masked ? "Afficher les versets" : "Masquer les versets")
         }
         if voice.active && reader.study.visibleSessionErrors != nil {
             counters.frame(maxWidth:.infinity)
@@ -118,6 +107,19 @@ struct ReaderDock: View {
                 .font(.footnote.monospacedDigit()).foregroundStyle(palette.muted)
                 .accessibilityLabel("Temps de lecture aujourd’hui")
                 .accessibilityValue(ReadingLog.elapsed(reader.readLog.todaySeconds))
+        }
+        if !reader.study.exam {
+            Button {
+                lensOpen = false
+                if !reader.study.masked && voice.state == .following {
+                    reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
+                } else { reader.toggleMask() }
+            } label: {
+                tool(reader.study.masked ? "eye" : "eye.slash")
+                    .contentTransition(.opacity)
+                    .animation(reduced ? nil : .easeOut(duration:0.12),value:reader.study.masked)
+            }
+            .accessibilityLabel(reader.study.masked ? "Afficher les versets" : "Masquer les versets")
         }
     }
 
