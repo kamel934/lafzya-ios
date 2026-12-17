@@ -161,6 +161,12 @@ struct Corpus {
     private let opening: Verse
     private let frenchRanges: [String:[Int]]
 
+    // L’ordre du catalogue est indépendant du sens d’apprentissage.
+    func chapterList(descending: Bool, query: String = "") -> [Chapter] {
+        let list = query.isEmpty ? chapters : chapters.filter { $0.matches(query) }
+        return descending ? Array(list.reversed()) : list
+    }
+
     // Les plages suivent le texte français de chaque verset, en unités UTF-16
     // comme TextKit. Les basmalas liminaires reprennent le texte de 1:1.
     func frenchRange(at p: Position, in verse: Verse) -> NSRange? {

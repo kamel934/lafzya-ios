@@ -113,11 +113,12 @@ struct CourseView: View {
 }
 
 struct ChapterChoice: View {
+    @AppStorage("passage.descending") private var descending = false
     let reader: Reader
     @Binding var selected: Set<Int>
     @State private var query = ""
     var body: some View {
-        List(reader.corpus.chapters.filter { $0.matches(query) }) { ch in
+        List(reader.corpus.chapterList(descending:descending,query:query)) { ch in
             Toggle("\(ch.id) · \(ch.name)",isOn:Binding(get:{ selected.contains(ch.id) },set:{ value in
                 if value { selected.insert(ch.id) } else { selected.remove(ch.id) }
             }))
@@ -126,16 +127,18 @@ struct ChapterChoice: View {
 }
 
 struct ChapterMenu: View {
+    @AppStorage("passage.descending") private var descending = false
     let reader: Reader
     @Binding var chapter: Int
     var body: some View {
         Picker("Sourate",selection:$chapter) {
-            ForEach(reader.corpus.chapters) { c in Text("\(c.id) · \(c.name)").tag(c.id) }
+            ForEach(reader.corpus.chapterList(descending:descending)) { c in Text("\(c.id) · \(c.name)").tag(c.id) }
         }
     }
 }
 
 private struct CourseWizard: View {
+    @AppStorage("passage.descending") private var descending = false
     let reader: Reader
     let finish: () -> Void
     @State private var plan: Curriculum
@@ -146,7 +149,7 @@ private struct CourseWizard: View {
     private var palette: Palette { Palette(night:reader.night) }
     private let prompts = ["Que connais-tu déjà ?","Quel est ton objectif ?","À quel rythme ?","Quels jours veux-tu apprendre ?"]
     private let notes = [
-        "Coche une sourate ou touche son nom pour choisir des versets. Tu peux aussi continuer sans sélection.",
+        "Coche une sourate entière ou touche son nom pour choisir les versets.",
         "Choisis ce que tu veux apprendre. Les versets que tu connais resteront dans tes révisions.",
         "Choisis une quantité de texte par séance. Chaque leçon se termine à la fin d’un verset.",
         "Tes leçons et tes révisions seront réparties sur les jours sélectionnés."
@@ -182,14 +185,17 @@ private struct CourseWizard: View {
                 }.accessibilityHidden(true)
                 Text("Étape \(step+1) sur 4").monospacedDigit().font(.footnote.bold()).foregroundStyle(palette.berry)
                     .accessibilityLabel("Question \(step + 1) sur 4")
-            }.frame(minHeight:44).padding(.horizontal,18)
+            }.frame(minHeight:step == 0 ? 32 : 44).padding(.horizontal,18)
             if step == 0 {
-                questionTitle.padding(.horizontal,18).padding(.top,12).padding(.bottom,5)
+                ViewThatFits(in:.horizontal) {
+                    HStack { questionTitle.fixedSize(); Spacer(minLength:8); totalKnown.fixedSize() }
+                    VStack(alignment:.leading,spacing:4) { questionTitle; totalKnown }
+                }.padding(.horizontal,18).padding(.vertical,4)
             }
             ScrollView {
-                VStack(alignment:.leading,spacing:15) {
+                VStack(alignment:.leading,spacing:step == 0 ? 9 : 15) {
                     if step != 0 { questionTitle }
-                    Text(notes[step]).font(.subheadline).foregroundStyle(palette.muted)
+                    Text(notes[step]).font(step == 0 ? .footnote : .subheadline).foregroundStyle(palette.muted)
                         .fixedSize(horizontal:false,vertical:true)
                     switch step {
                     case 0: baseline
@@ -214,18 +220,18 @@ private struct CourseWizard: View {
     }
 
     private var questionTitle: some View {
-        Text(prompts[step]).font(.system(.title,design:.serif).bold())
+        Text(prompts[step]).font(.system(step == 0 ? .title3 : .title,design:.serif).bold())
             .frame(maxWidth:.infinity,alignment:.leading)
             .accessibilityAddTraits(.isHeader)
     }
 
+    private var totalKnown: some View {
+        Text("\(known.count) / 6 236")
+            .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(palette.berry)
+            .accessibilityLabel("\(known.count) versets connus sur 6 236")
+    }
+
     @ViewBuilder private var baseline: some View {
-        HStack {
-            Image(systemName:"checkmark.seal.fill").foregroundStyle(palette.berry)
-            Text(known.count == 1 ? "1 verset connu" : "\(known.count) versets connus").font(.headline)
-            Spacer()
-            Text("sur 6 236").font(.caption).foregroundStyle(palette.muted)
-        }.padding(16).lafzyaCard(palette)
         HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(palette.muted)
             TextField("Rechercher une sourate",text:$query).autocorrectionDisabled()
@@ -233,10 +239,10 @@ private struct CourseWizard: View {
                 Button { query = "" } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(palette.muted) }
                     .accessibilityLabel("Effacer la recherche")
             }
-        }.padding(.horizontal,14).frame(minHeight:48).background(palette.muted.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
-        let chapters = reader.corpus.chapters.reversed().filter { query.isEmpty || $0.matches(query) }
+        }.font(.subheadline).padding(.horizontal,12).frame(minHeight:40).background(palette.muted.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
+        let chapters = reader.corpus.chapterList(descending:descending,query:query)
         if chapters.isEmpty { Text("Aucune sourate trouvée.").foregroundStyle(palette.muted) }
-        VStack(spacing:0) {
+        LazyVStack(spacing:0) {
             ForEach(chapters) { ch in
                 knownRow(ch)
                 if chapters.last?.id != ch.id { Divider().padding(.leading,52) }
@@ -253,8 +259,8 @@ private struct CourseWizard: View {
                 if full { known.subtract(keys) } else { known.formUnion(keys) }
             } label: {
                 Image(systemName:count == 0 ? "circle" : full ? "checkmark.circle.fill" : "minus.circle.fill")
-                    .font(.title2).foregroundStyle(count == 0 ? palette.muted.opacity(0.45) : palette.berry)
-                    .frame(width:46,height:50).contentShape(Rectangle())
+                    .font(.body).foregroundStyle(count == 0 ? palette.muted.opacity(0.45) : palette.berry)
+                    .frame(width:44,height:44).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel("Toute la sourate \(ch.name)").accessibilityValue("\(count) sur \(ch.count)")
             NavigationLink {
@@ -265,12 +271,14 @@ private struct CourseWizard: View {
                     }))
                 }.navigationTitle(ch.name).tint(palette.berry)
             } label: {
-                HStack {
-                    Text(ch.name).font(.headline).foregroundStyle(palette.accent)
-                    Spacer()
-                    Text("\(count) / \(ch.count)").monospacedDigit().font(.subheadline).foregroundStyle(palette.muted)
-                    Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(palette.muted)
-                }.frame(minHeight:52).contentShape(Rectangle())
+                HStack(spacing:8) {
+                    Text(String(ch.id)).font(.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(palette.berry).frame(minWidth:23,alignment:.trailing)
+                    Text(ch.name).font(.subheadline.weight(.semibold)).foregroundStyle(palette.accent)
+                    Spacer(minLength:0)
+                    Text("\(count) / \(ch.count)").monospacedDigit().font(.caption).foregroundStyle(palette.muted)
+                    Image(systemName:"chevron.right").font(.caption2.bold()).foregroundStyle(palette.muted)
+                }.frame(minHeight:44).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }.padding(.leading,4).padding(.trailing,14)
             .background(count == 0 ? Color.clear : palette.selection.opacity(0.55),in:RoundedRectangle(cornerRadius:15))

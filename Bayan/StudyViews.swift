@@ -3,62 +3,47 @@ import SwiftUI
 struct DockAction: View {
     let title: String
     let symbol: String
-    var compact = false
 
     var body: some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol)
-                .font(.system(size: compact ? 16 : 18, weight: .medium))
-                .frame(height: 21)
-                .foregroundStyle(symbol == "eye.slash" ? Color(uiColor: UIColor(rgb: 0xFF9482)) : Palette.apricot)
-            Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white).lineLimit(1).minimumScaleFactor(0.8)
+        VStack(spacing:3) {
+            Image(systemName:symbol).font(.system(size:17,weight:.medium))
+            Text(title).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
+        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
     }
 }
 
-struct HintBar: View {
+struct RevealBar: View {
     let reader: Reader
-    let status: String?
+    private var palette: Palette { Palette(night:reader.night) }
 
     var body: some View {
-        let study = reader.study
-        HStack(spacing: 2) {
-            if let p = study.prompt {
-                Button { reader.disclose(.meaning) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(p.chapter):\(p.verse) · Mot \(p.index + 1)")
-                            .font(.system(size: 11, weight: .medium)).lineLimit(1).foregroundStyle(Palette.apricot)
-                        if study.frenchHint && reader.reading.contains(p) {
-                            Text(reader.reading.verse(p.verse).words[p.index].french)
-                        } else {
-                            Text(status ?? "Indice français")
-                        }
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white).fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityHint("Afficher ou masquer le sens français")
-                revealButton("Mot", .word, "Dévoiler le prochain mot")
-                revealButton("Verset", .verse, "Dévoiler jusqu’à la fin du prochain verset masqué")
+        HStack(spacing:8) {
+            if let p = reader.study.prompt {
+                Text("\(p.chapter):\(p.verse)")
+                    .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(palette.muted)
+                    .accessibilityLabel("Sourate \(p.chapter), verset \(p.verse)")
+                Spacer(minLength:0)
+                revealButton("Mot",.word,"Dévoiler le prochain mot")
+                revealButton("Verset",.verse,"Dévoiler jusqu’à la fin du verset masqué")
             } else {
-                Text(status ?? "Fin du Coran").foregroundStyle(Color.white).frame(maxWidth: .infinity)
+                Text("Fin du Coran").font(.subheadline).foregroundStyle(palette.muted)
+                Spacer()
             }
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 8)
+        }.padding(.horizontal,18)
     }
 
     private func revealButton(_ label: String, _ choice: Reveal, _ hint: String) -> some View {
         Button { reader.disclose(choice) } label: {
-            DockAction(title: label, symbol: choice == .word ? "chevron.left" : "chevron.left.2", compact: true)
-                .frame(width: 46)
+            HStack(spacing:6) {
+                Image(systemName:choice == .word ? "chevron.left" : "chevron.left.2")
+                    .font(.caption.bold()).foregroundStyle(palette.berry)
+                Text(label).font(.footnote.weight(.semibold))
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal,12).frame(minHeight:32)
+            .background(palette.panel,in:Capsule())
+            .frame(minHeight:44).contentShape(Rectangle())
         }.accessibilityLabel(hint)
     }
 }

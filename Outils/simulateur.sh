@@ -39,6 +39,18 @@ capture() {
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
+    capture Lecture -PageTest -Fixe
+    capture Suivi -PageTest -Suivi
+    capture Masque -PageTest -Suivi -Voile
+    capture Acquis -PageTest -Programme -Question1
+    capture Devoiler -PageTest -Masque
+    capture Traduction -PageTest
+    capture Long -PageTest -Suivi -Long
+    capture Nuit -PageTest -Suivi -Nuit
+    capture Inverse -PageTest -Programme -Question1 -passage.descending YES
+    exit 0
+fi
 capture Suivi -PageTest -Suivi
 capture ReglagesTest -PageTest -Quiz -Parametres
 capture Acquis -PageTest -Programme -Question1

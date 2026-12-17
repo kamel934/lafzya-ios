@@ -119,7 +119,7 @@ struct RecitationTotals: Codable {
     }
 }
 
-enum Reveal { case meaning, word, verse }
+enum Reveal { case word, verse }
 
 @Observable final class Study {
     private(set) var totals: RecitationTotals
@@ -244,7 +244,6 @@ enum Reveal { case meaning, word, verse }
     private(set) var masked = false
     private(set) var revealed: Set<Position> = []
     private(set) var prompt: Position?
-    private(set) var frenchHint = false
     private(set) var latest: ReviewItem?
     private(set) var flagged: Set<Position> = []
     private var previous: Position?
@@ -313,7 +312,6 @@ enum Reveal { case meaning, word, verse }
         previous = nil
         flagged = []
         latest = nil
-        frenchHint = false
         prompt = masked ? Position(chapter: p.chapter, verse: max(1,p.verse), index: 0) : nil
     }
 
@@ -376,30 +374,18 @@ enum Reveal { case meaning, word, verse }
         }).subtracting(revealed)
     }
 
-    func hint(in book: Reading) {
-        reveal(frenchHint ? .word : .meaning, in: book)
-    }
-
     func reveal(_ choice: Reveal, in book: Reading) {
         guard masked, !exam, let p = prompt, book.contains(p) else { return }
-        func help(_ q: Position, _ level: Int) {
-            if inSession && !firstLock { attempt.hints[q] = max(attempt.hints[q] ?? 0, level) }
-            else { pendingHints[q] = max(pendingHints[q] ?? 0, level) }
-        }
-        if choice == .meaning {
-            frenchHint.toggle()
-            if frenchHint { help(p,1) }
-            return
-        }
         // Le contexte avant l’indice reste lisible, sans compter comme aide ni récitation.
         if anchor == nil { anchor = p }
         let end = choice == .verse ? book.verse(p.verse).words.count - 1 : p.index
         for i in p.index...end {
             let q = Position(chapter: p.chapter, verse: p.verse, index: i)
             revealed.insert(q)
-            help(q,2)
+            // Le niveau 1 est réservé aux anciens indices dans les bilans enregistrés.
+            if inSession && !firstLock { attempt.hints[q] = 2 }
+            else { pendingHints[q] = 2 }
         }
-        frenchHint = false
         prompt = advance(from: Position(chapter: p.chapter, verse: p.verse, index: end), in: book)
     }
 
@@ -468,7 +454,6 @@ enum Reveal { case meaning, word, verse }
         if completed || totals.seconds - lastSave >= 10 { persistTotals() }
         guard masked else { return }
         previous = p
-        frenchHint = false
         var next = advance(from: p, in: book)
         while let q = next, book.contains(q), revealed.contains(q) {
             next = advance(from: q, in: book)

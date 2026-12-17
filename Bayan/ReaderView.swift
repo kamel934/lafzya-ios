@@ -30,7 +30,8 @@ import AVFAudio
             let insets = expanded ? safeInsets : area.safeAreaInsets
             readingSurface
                 .padding(.top,insets.top)
-                .padding(.bottom,insets.bottom)
+                // Conserver au moins 20 points devant l’indicateur d’accueil.
+                .padding(.bottom,insets.bottom > 0 ? max(20,insets.bottom - 12) : 4)
                 .ignoresSafeArea(.container,edges:.vertical)
                 .onChange(of:area.safeAreaInsets,initial:true) { _, value in
                     if !expanded { safeInsets = value }
@@ -93,7 +94,7 @@ import AVFAudio
                     }
                 }
                 .accessibilityAction(.escape) { setFullScreen(false) }
-            dock.frame(height:96)
+            dock.frame(height:ReaderDock.height)
                 .modifier(ReaderChrome(hidden:expanded,offset:8,animation:chromeAnimation))
         }
         .overlay {
@@ -101,7 +102,7 @@ import AVFAudio
                 VStack(spacing:0) {
                     Color.clear.frame(height:48).contentShape(Rectangle()).onTapGesture { setFullScreen(false) }
                     Spacer()
-                    Color.clear.frame(height:96).contentShape(Rectangle()).onTapGesture { setFullScreen(false) }
+                    Color.clear.frame(height:ReaderDock.height).contentShape(Rectangle()).onTapGesture { setFullScreen(false) }
                 }.accessibilityHidden(true)
             }
         }
@@ -156,6 +157,7 @@ import AVFAudio
             let args = ProcessInfo.processInfo.arguments
             guard args.contains("-PageTest") else { return }
             reader.tajwid = true
+            reader.night = args.contains("-Nuit")
             reader.open(111, at: Position(chapter: 111, verse: 3, index: 3))
             if args.contains("-Muzzammil") {
                 reader.open(73, at: Position(chapter: 73, verse: 2, index: 3))
@@ -204,6 +206,9 @@ import AVFAudio
                     }
                 }
                 reader.study.check(id:"preview",state:"confirmed",at:reader.position,kind:.wrong)
+                if args.contains("-Voile") {
+                    reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
+                }
                 voice.simulateLock()
             } else if !args.contains("-Tourner") {
                 reader.select(reader.position, focusWord:true)
@@ -394,38 +399,6 @@ private final class Paper: UIView {
             ctx.fill(bounds)
             ctx.restoreGState()
         }
-    }
-}
-
-private struct ReadingCounter: View {
-    let log: ReadingLog
-
-    var body: some View {
-        Text(ReadingLog.elapsed(log.sessionSeconds))
-            .foregroundStyle(Color.white.opacity(0.9)).monospacedDigit()
-    }
-}
-
-private struct TranslationPaper: View {
-    var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
-        shape.fill(LinearGradient(colors: [Color(uiColor: UIColor(rgb: 0x491832)), Color(uiColor: UIColor(rgb: 0x301224))],
-                                  startPoint: .leading, endPoint: .trailing))
-            .overlay(alignment: .topTrailing) {
-                ZStack {
-                    ForEach(0..<16, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Palette.apricot.opacity(0.14), lineWidth: 0.65)
-                            .frame(width: 101, height: 101)
-                            .rotationEffect(.degrees(Double(i) * 11.25))
-                    }
-                }
-                .offset(x: 57, y: -25)
-            }
-            .clipShape(shape)
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 

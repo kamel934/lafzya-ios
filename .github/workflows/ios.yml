@@ -10,6 +10,10 @@ on:
         description: Ne conserver que les captures du simulateur
         type: boolean
         default: false
+      readerOnly:
+        description: Limiter les captures à la lecture et aux sourates du programme
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -51,6 +55,8 @@ jobs:
       - name: Lancer sur iPhone simulé
         if: inputs.capture
         timeout-minutes: 26
+        env:
+          CAPTURES_LECTURE: ${{ inputs.readerOnly }}
         run: bash Outils/simulateur.sh "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/Lafzya.app" "$RUNNER_TEMP/resultats"
       - name: Captures des parcours de lecture
         if: always() && inputs.capture

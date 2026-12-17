@@ -21,18 +21,7 @@ struct RecitationLocation: Equatable {
 
 enum ListeningState: Equatable {
     case off, preparing, searching, ambiguous, following, stopping
-
-    var status: String? {
-        switch self {
-        case .preparing: return "Préparation du micro…"
-        case .searching: return "Récite, je cherche le verset…"
-        case .ambiguous: return "Plusieurs passages possibles. Continue…"
-        case .stopping: return "Arrêt du micro…"
-        case .off, .following: return nil
-        }
-    }
 }
-
 
 // Ne jamais avancer le lecteur sur une hypothèse isolée éloignée du passage.
 struct PassageOrder {

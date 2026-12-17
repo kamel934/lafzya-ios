@@ -127,7 +127,6 @@ enum Panel: String, Identifiable {
         if p.chapter != position.chapter || corpus.mushaf.page(of: p) != page { select(p) }
         guard reading.contains(p) else { return }
         study.reveal(choice, in: reading)
-        if choice == .meaning && study.frenchHint { learning.encounter([p]) }
     }
 
     func passage(_ query: String) -> Position? {

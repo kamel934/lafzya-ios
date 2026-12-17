@@ -83,7 +83,6 @@ struct ForkExercise: View {
     let pair: Echo
     @State private var fork: Continuation?
     @State private var chosen: Bool?
-    @State private var hint = false
     @State private var reverse = Bool.random()
     @State private var loaded = false
 
@@ -93,9 +92,6 @@ struct ForkExercise: View {
                 Section(reader.reference(start)) {
                     Text(fork.prefix).font(.custom(Typeface.hafs, fixedSize: 30))
                         .frame(maxWidth: .infinity, alignment: .trailing).padding(.vertical, 14)
-                    if chosen == nil {
-                        Button(hint ? fork.answer.french : "Indice en français") { hint.toggle() }
-                    }
                 }
                 Section("Quel mot vient ensuite ?") {
                     ForEach([reverse, !reverse], id: \.self) { correct in
@@ -119,7 +115,7 @@ struct ForkExercise: View {
                         if let range = reader.drill(from: start.key, through: fork.at.key) {
                             Button("Réciter ce passage") { reader.launch(range) }
                         }
-                        Button("Réessayer") { self.chosen = nil; hint = false; reverse.toggle() }
+                        Button("Réessayer") { self.chosen = nil; reverse.toggle() }
                     }
                 }
             } else if loaded {

@@ -86,7 +86,7 @@ struct PanelView: View {
                     : "Cette édition ne signale pas le tafkhim. La calligraphie change légèrement avec le tajwid, les lignes restent en place.")
             }
             Section("Gestes") {
-                Label("En mode masqué, Mot révèle le prochain mot, Verset dévoile la suite jusqu’à la fin du verset. Touchez l’indice pour le français.", systemImage: "text.word.spacing")
+                Label("En mode masqué, Mot révèle le prochain mot, Verset dévoile la suite jusqu’à la fin du verset.", systemImage: "text.word.spacing")
                   Label("Touchez l’œil pour masquer les versets. Le micro révèle le passage au fil de votre voix.", systemImage: "eye")
                   Label("Glissez vers la droite pour avancer, puis relâchez ou revenez en arrière. Pincez pour zoomer.", systemImage: "book")
                 Label("Maintenez le bouton du mode pour écouter, réciter ou passer un test.", systemImage: "mic.fill")
@@ -212,7 +212,7 @@ struct PassagePicker: View {
     }
 
     private var catalog: some View {
-        let chapters = descending ? Array(reader.corpus.chapters.reversed()) : reader.corpus.chapters
+        let chapters = reader.corpus.chapterList(descending: descending)
         return VStack(spacing: 0) {
             HStack {
                 Button { descending.toggle() } label: {
