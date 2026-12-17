@@ -1076,6 +1076,9 @@ do {
     precondition(restored.focusedWord(following:true) == restored.position)
     precondition(restored.showsTranslation(manual:true,playback:false,microphone:.off))
     precondition(restored.showsTranslation(manual:false,playback:true,microphone:.off))
+    db.set("NO", forKey:"reader.translateWhileReciting")
+    let launched = try Reader(corpus:corpus,defaults:db)
+    precondition(!launched.showsTranslation(manual:false,playback:false,microphone:.following))
     restored.translateWhileReciting = true
     restored.toggleMask()
     precondition(!restored.showsTranslation(manual:false,playback:false,microphone:.following))

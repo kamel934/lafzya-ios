@@ -43,10 +43,10 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture Lecture -PageTest -Fixe
     capture Suivi -PageTest -Suivi
     capture Masque -PageTest -Suivi -Voile
-    capture SansFrancais -PageTest -Suivi -reader.translateWhileReciting NO
-    capture Reglages -PageTest -Reglages -reader.translateWhileReciting NO
+    capture SansFrancais -reader.translateWhileReciting NO -PageTest -Suivi
+    capture Reglages -reader.translateWhileReciting NO -PageTest -Reglages
     capture Devoiler -PageTest -Masque
-    capture Traduction -PageTest -reader.translateWhileReciting NO
+    capture Traduction -reader.translateWhileReciting NO -PageTest
     capture Long -PageTest -Suivi -Long
     capture Nuit -PageTest -Suivi -Nuit
     exit 0

@@ -76,7 +76,8 @@ enum Panel: String, Identifiable {
             active.mushaf.page(of: $0) != nil && seen.insert($0.chapter).inserted
         }.prefix(7))
         saved = (try? decoder.decode([SavedWord].self, from: defaults.data(forKey: "saved") ?? Data())) ?? []
-        translateWhileReciting = defaults.object(forKey: "reader.translateWhileReciting") as? Bool ?? true
+        defaults.register(defaults: ["reader.translateWhileReciting": true])
+        translateWhileReciting = defaults.bool(forKey: "reader.translateWhileReciting")
         tajwid = defaults.bool(forKey: "tajwid")
         night = defaults.bool(forKey: "night")
         size = min(46, max(24, defaults.object(forKey: "size") as? Double ?? 32))
