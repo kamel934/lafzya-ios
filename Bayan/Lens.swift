@@ -22,21 +22,21 @@ struct VerseTranslation: View {
         Group {
             if reader.learning.mode == .manual && !revealed {
                 Button("Révéler la traduction") { revealed = true }
-                    .font(.system(.body,design:.serif))
-                    .frame(maxWidth:.infinity,minHeight:36,alignment:.leading)
+                    .font(dismissInline == nil ? .system(.body,design:.serif) : .system(size:16))
+                    .frame(maxWidth:.infinity,minHeight:44,alignment:dismissInline == nil ? .leading : .center)
             } else {
                 FrenchPassage(verse:reader.verse, current:reader.position, night:reader.night,
                               active:focusedWord.flatMap { reader.corpus.frenchRange(at:$0,in:reader.verse) },
-                              hidden:masked)
+                              hidden:masked,reciting:dismissInline != nil)
+                    .frame(maxWidth:.infinity,minHeight:44)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if !masked.isEmpty { revealed = true } else { dismissInline?() }
-
                     }
             }
         }
         .foregroundStyle(Palette(night:reader.night).accent)
-        .padding(.horizontal,dismissInline == nil ? 20 : 4)
+        .padding(.horizontal,dismissInline == nil ? 20 : 16)
         .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { v in
             guard !tracking, abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
             reader.stepTranslation(v.translation.width < 0 ? 1 : -1)
@@ -51,6 +51,7 @@ private struct FrenchPassage: UIViewRepresentable {
     let night: Bool
     let active: NSRange?
     let hidden: [NSRange]
+    let reciting: Bool
 
     func makeUIView(context: Context) -> PassageText {
         let view = PassageText(usingTextLayoutManager: false)
@@ -69,7 +70,9 @@ private struct FrenchPassage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PassageText, context: Context) {
-        guard view.night != night || view.position != current || view.activeRange != active || view.hiddenRanges != hidden else { return }
+        guard view.night != night || view.position != current || view.activeRange != active
+                || view.hiddenRanges != hidden || view.reciting != reciting else { return }
+        view.reciting = reciting
         view.night = night
         view.hiddenRanges = hidden
         let paragraph = NSMutableParagraphStyle()
@@ -77,10 +80,12 @@ private struct FrenchPassage: UIViewRepresentable {
         paragraph.maximumLineHeight = PassageText.line
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.baseWritingDirection = .leftToRight
+        paragraph.alignment = reciting ? .center : .left
         let base = UIFont.systemFont(ofSize: 17)
         let font = UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: 17)
         let text = NSMutableAttributedString(string: verse.meaning, attributes: [
-            .font:font, .paragraphStyle:paragraph, .foregroundColor:Palette(night:night).ink
+            .font:reciting ? UIFont.systemFont(ofSize:16) : font,
+            .paragraphStyle:paragraph, .foregroundColor:Palette(night:night).ink
         ])
         // Conserver les indices UTF-16 même si deux mots partagent une expression.
         for range in hidden {
@@ -88,8 +93,15 @@ private struct FrenchPassage: UIViewRepresentable {
         }
         view.activeRange = active
         if let active {
-            text.addAttributes([.foregroundColor:UIColor(rgb:0x36122B),
-                                .backgroundColor:UIColor(rgb:night ? 0xFFBD70 : 0xFFE0BF)], range:active)
+            if reciting {
+                // Épaissir le tracé sans modifier la largeur des mots ni les retours à la ligne.
+                text.addAttributes([.foregroundColor:UIColor(rgb:night ? 0xFFE5D9 : 0x8E2144),
+                                    .backgroundColor:UIColor(rgb:night ? 0x692943 : 0xFFE8DE),
+                                    .strokeWidth: -2.0],range:active)
+            } else {
+                text.addAttributes([.foregroundColor:UIColor(rgb:0x36122B),
+                                    .backgroundColor:UIColor(rgb:night ? 0xFFBD70 : 0xFFE0BF)], range:active)
+            }
         }
         view.accessibilityLabel = text.string
         view.accessibilityValue = active.map { (text.string as NSString).substring(with:$0) }
@@ -109,6 +121,7 @@ private struct FrenchPassage: UIViewRepresentable {
 private final class PassageText: UITextView {
     static let line: CGFloat = 22
     var night = false
+    var reciting = false
     var position: Position?
     var hiddenRanges: [NSRange] = []
     var activeRange: NSRange?
