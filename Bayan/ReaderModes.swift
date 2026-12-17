@@ -136,7 +136,7 @@ struct ReaderDock: View {
                         }
                     }
             }
-            .accessibilityLabel("Surligner les erreurs")
+            .accessibilityLabel("Colorer les erreurs dans le texte")
             .accessibilityValue((showErrors ? "Activé" : "Désactivé") +
                 (badge.map { ", \($0) " + ($0 > 1 ? "erreurs" : "erreur") + " dans cette séance" } ?? ""))
 

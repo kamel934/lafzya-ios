@@ -198,6 +198,9 @@ enum Reveal { case word, verse }
             if recent && feedback == .silent && inSession { continue }
             marks.insert(issue, recent: recent)
         }
+        if temporary && inSession && feedback != .silent {
+            for issue in attempt.errors.values { marks.insert(issue, recent:true) }
+        }
         return marks
     }
 
@@ -514,10 +517,17 @@ enum Reveal { case word, verse }
 
 
 struct ErrorMarks: Equatable {
+    enum Ink { case current, previous }
     var red = Set<Position>(), yellow = Set<Position>()
     var skippedRed = Set<Int>(), skippedYellow = Set<Int>()
+    func ink(at p: Position) -> Ink? {
+        if red.contains(p) || skippedRed.contains(p.key) { return .current }
+        if yellow.contains(p) || skippedYellow.contains(p.key) { return .previous }
+        return nil
+    }
+
     mutating func insert(_ item: ReviewItem, recent: Bool) {
-        if item.kind == .skipped {
+        if item.kind == .skipped || item.kind == .foreign {
             if recent { skippedRed.insert(item.position.key) }
             else { skippedYellow.insert(item.position.key) }
         } else if recent { red.insert(item.position) }

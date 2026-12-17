@@ -158,7 +158,7 @@ import AVFAudio
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
             guard args.contains("-PageTest") else { return }
-            reader.tajwid = true
+            reader.tajwid = !args.contains("-SansTajwid")
             reader.night = args.contains("-Nuit")
             reader.open(111, at: Position(chapter: 111, verse: 3, index: 3))
             if args.contains("-Muzzammil") {
@@ -208,7 +208,8 @@ import AVFAudio
                         reader.study.follow(region.position,spanStart:nil,in:book)
                     }
                 }
-                reader.study.check(id:"preview",state:"confirmed",at:reader.position,kind:.wrong)
+                reader.study.check(id:"preview",state:"confirmed",at:reader.position,
+                                   kind:args.contains("-VersetSaute") ? .skipped : .wrong)
                 if args.contains("-Voile") {
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
                 }
@@ -382,6 +383,22 @@ private struct PrintedPage: UIViewRepresentable {
 private final class Paper: UIView {
     var page: CGPDFPage?
     var night = false
+    private var current: [CGRect] = []
+    private var previous: [CGRect] = []
+
+    func setErrors(_ errors: ErrorMarks, regions: [WordRegion], number: Int) {
+        var red: [CGRect] = [], gold: [CGRect] = []
+        for region in regions {
+            guard let ink = errors.ink(at: region.position) else { continue }
+            // Inclure les signes vocaliques sans atteindre la ligne voisine.
+            let frame = region.rect(page:number).insetBy(dx:-1, dy:-2.5)
+            if ink == .current { red.append(frame) } else { gold.append(frame) }
+        }
+        guard current != red || previous != gold else { return }
+        current = red
+        previous = gold
+        setNeedsDisplay()
+    }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let page else { return }
@@ -391,9 +408,27 @@ private final class Paper: UIView {
         // du tajwid, y compris les bleus et les rouges aux canaux nuls.
         ctx.setFillColor((night ? UIColor(rgb: 0xE0EFDF) : UIColor.white).cgColor)
         ctx.fill(bounds)
+        // Isoler les tracés vectoriels du papier. SourceAtop conserve leur alpha,
+        // y compris les bords lissés, et remplace aussi les couleurs du tajwid.
+        let tint = !current.isEmpty || !previous.isEmpty
+        if tint { ctx.beginTransparencyLayer(auxiliaryInfo:nil) }
+        ctx.saveGState()
         ctx.translateBy(x: 0, y: bounds.height)
         ctx.scaleBy(x: scale, y: -scale)
         ctx.drawPDFPage(page)
+        ctx.restoreGState()
+        if tint {
+            ctx.saveGState()
+            ctx.scaleBy(x:scale,y:scale)
+            ctx.setBlendMode(.sourceAtop)
+            // La palette de nuit est inversée après composition de la page.
+            ctx.setFillColor(UIColor(rgb:night ? 0x0029A5 : 0x966000).cgColor)
+            for frame in previous { ctx.fill(frame) }
+            ctx.setFillColor(UIColor(rgb:night ? 0x008782 : 0xCC1633).cgColor)
+            for frame in current { ctx.fill(frame) }
+            ctx.restoreGState()
+            ctx.endTransparencyLayer()
+        }
         ctx.restoreGState()
         if night {
             ctx.saveGState()
@@ -439,28 +474,18 @@ private final class Marks: UIView {
                 ctx.fill(CGRect(x: line.minX, y: line.maxY, width: line.width, height: 0.7))
             }
         }
-        for item in regions {
-            let p = item.position
-            let red = flagged.red.contains(p) || flagged.skippedRed.contains(p.key)
-            guard red || flagged.yellow.contains(p) || flagged.skippedYellow.contains(p.key) else { continue }
-            let f = item.rect(page:number)
-            let color = UIColor(rgb:red ? 0xF2344D : 0xFFC100)
-            if hiddenWords.contains(p) {
-                color.setFill()
-                ctx.fill(CGRect(x:f.minX,y:f.maxY-1,width:f.width,height:2))
-            } else {
-                color.withAlphaComponent(red ? 0.24 : 0.32).setFill()
-                UIBezierPath(roundedRect:f,cornerRadius:4).fill()
-            }
-        }
         guard showSelection, let selection, !hiddenWords.contains(selection),
               let area = regions.first(where: { $0.position == selection }) else { return }
-        let bands = WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: hiddenWords)
+        var excluded = hiddenWords
+        for item in regions where item.position.key == selection.key && flagged.ink(at:item.position) != nil {
+            excluded.insert(item.position)
+        }
+        let bands = WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: excluded)
         UIColor(rgb: night ? 0xFFD4DC : 0xA6335C).withAlphaComponent(night ? 0.085 : 0.060).setFill()
         for band in bands {
             UIBezierPath(roundedRect: band.insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
         }
-        guard showWord else { return }
+        guard showWord, !excluded.contains(selection) else { return }
         UIColor(rgb: 0xFF992E).withAlphaComponent(night ? 0.28 : 0.215).setFill()
         UIBezierPath(roundedRect: area.rect(page: number).insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
     }
@@ -529,7 +554,8 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     func show(reader: Reader, number: Int, selection: Position, tajwid: Bool, night: Bool, highlightWord: Bool, highlight: Bool,
               hidden: Set<Position>, flagged: ErrorMarks) {
         let changed = marks.number != number
-        if changed || paper.night != night ||
+        let errorsChanged = flagged != marks.flagged
+        if changed || paper.night != night || (neighbour != nil && errorsChanged) ||
            showingColors != tajwid || exam || (neighbour != nil && marks.hiddenWords != hidden) {
             clearTurn()
         }
@@ -569,6 +595,9 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         let maskChanged = marks.hiddenWords != hidden
         marks.hiddenWords = hidden
         marks.flagged = flagged
+        if changed || errorsChanged {
+            paper.setErrors(flagged, regions:marks.regions, number:number)
+        }
         marks.night = night
         marks.selection = selection
         marks.showSelection = highlight
@@ -688,6 +717,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
                                            width: Mushaf.size.width * ratio, height: Mushaf.size.height * ratio))
         preview.page = page
         preview.night = paper.night
+        preview.setErrors(marks.flagged, regions:atlas.pages[number - 1], number:number)
         crop.addSubview(preview)
         next.addSubview(crop)
         if masked {

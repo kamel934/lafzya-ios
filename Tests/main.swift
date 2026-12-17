@@ -726,6 +726,20 @@ do {
         let study = book.study
         study.checks = true
         study.feedback = .visual
+        let otherWord = Position(chapter:103, verse:3, index:1)
+        var ink = ErrorMarks()
+        ink.insert(ReviewItem(id:"old",position:next,kind:.skipped,date:Date(),manual:false),recent:false)
+        precondition(ink.ink(at:otherWord) == .previous && ink.ink(at:last) == nil)
+        ink.insert(ReviewItem(id:"new",position:next,kind:.wrong,date:Date(),manual:false),recent:true)
+        precondition(ink.ink(at:next) == .current && ink.ink(at:otherWord) == .previous)
+        ink.insert(ReviewItem(id:"foreign",position:next,kind:.foreign,date:Date(),manual:false),recent:true)
+        precondition(ink.ink(at:otherWord) == .current)
+        study.begin(at:next,temporary:true)
+        study.check(id:"skipped",state:"confirmed",at:next,kind:.skipped)
+        precondition(study.errorMarks(show:true).ink(at:otherWord) == .current)
+        precondition(study.errorMarks(show:false).ink(at:next) == nil)
+        study.finishSession()
+        precondition(study.errorMarks(show:true).ink(at:otherWord) == nil)
         study.begin(at:last)
         study.check(id:"red",state:"confirmed",at:last,kind:.wrong)
         study.follow(last,spanStart:last,in:asr)
