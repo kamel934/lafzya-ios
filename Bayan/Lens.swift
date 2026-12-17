@@ -5,6 +5,7 @@ struct VerseTranslation: View {
     let reader: Reader
     let tracking: Bool
     let focusedWord: Position?
+    var dismissInline: (() -> Void)? = nil
     @State private var revealed = false
 
     private var hidden: [NSRange] {
@@ -29,13 +30,13 @@ struct VerseTranslation: View {
                               hidden:masked)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if !masked.isEmpty { revealed = true }
+                        if !masked.isEmpty { revealed = true } else { dismissInline?() }
 
                     }
             }
         }
         .foregroundStyle(Palette(night:reader.night).accent)
-        .padding(.horizontal,20)
+        .padding(.horizontal,dismissInline == nil ? 20 : 4)
         .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { v in
             guard !tracking, abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
             reader.stepTranslation(v.translation.width < 0 ? 1 : -1)

@@ -145,6 +145,11 @@ enum Reveal { case word, verse }
         let errorsPerPage: Double
         let correct: Int
         let evaluated: Int
+        var precisionPercent: Double {
+            guard evaluated > 0 else { return 0 }
+            let tenths = (Double(correct) * 1000 / Double(evaluated)).rounded()
+            return correct == evaluated ? 100 : min(99.9, tenths / 10)
+        }
         var percent: Int {
             let rounded = Int((Double(correct) * 100 / Double(evaluated)).rounded())
             return correct == evaluated ? 100 : min(99, rounded)

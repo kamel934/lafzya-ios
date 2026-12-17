@@ -943,6 +943,10 @@ do {
     session.check(id:"a",state:"confirmed",at:start,kind:.wrong)
     let first = session.sessionMetrics(in:atlas)!
     precondition(first.percent == 75 && first.evaluated == 4)
+    precondition(first.precisionPercent == 75)
+    precondition(Study.SessionMetrics(errorsPerPage:0.7, correct:199, evaluated:200).precisionPercent == 99.5)
+    precondition(Study.SessionMetrics(errorsPerPage:0.01, correct:9999, evaluated:10000).precisionPercent == 99.9)
+    precondition(Study.SessionMetrics(errorsPerPage:0, correct:200, evaluated:200).precisionPercent == 100)
     precondition(abs(first.errorsPerPage - Double(page.count)/4) < 0.00001)
     session.check(id:"b",state:"confirmed",at:start,kind:.vowel)
     precondition(session.sessionMetrics(in:atlas)?.percent == 75)

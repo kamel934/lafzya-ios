@@ -18,26 +18,22 @@ struct RevealBar: View {
     private var palette: Palette { Palette(night:reader.night) }
 
     var body: some View {
-        HStack(spacing:8) {
-            if let p = reader.study.prompt {
-                Text("\(p.chapter):\(p.verse)")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(palette.muted)
-                    .accessibilityLabel("Sourate \(p.chapter), verset \(p.verse)")
-                Spacer(minLength:0)
+        if reader.study.prompt != nil {
+            HStack(spacing:0) {
                 revealButton(.word,"Dévoiler le prochain mot")
+                Rectangle().fill(palette.rule).frame(width:1,height:18)
                 revealButton(.verse,"Dévoiler jusqu’à la fin du verset masqué")
-            } else {
-                Text("Fin du Coran").font(.subheadline).foregroundStyle(palette.muted)
-                Spacer()
-            }
-        }.padding(.horizontal,18)
+            }.background(palette.panel,in:Capsule())
+        } else {
+            Text("Fin du Coran").font(.footnote).foregroundStyle(palette.muted)
+        }
     }
 
     private func revealButton(_ choice: Reveal, _ hint: String) -> some View {
         Button { reader.disclose(choice) } label: {
             Image(systemName:choice == .word ? "chevron.left" : "chevron.left.2")
                 .font(.system(size:17,weight:.semibold)).foregroundStyle(palette.berry)
-                .frame(width:48,height:36).background(palette.panel,in:Capsule())
+                .frame(width:45,height:36)
                 .frame(height:44).contentShape(Rectangle())
         }.accessibilityLabel(hint)
     }
