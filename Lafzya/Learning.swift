@@ -232,13 +232,19 @@ struct Timings: Decodable {
         } else {
             // Freiner les variantes des jours précédents sans les repousser
             // derrière les milliers de mots qui n'apparaissent qu'une fois.
-            pending = pending.map { p -> (Position, Double) in
+            var ranked: [(position: Position, score: Int)] = []
+            ranked.reserveCapacity(pending.count)
+            for p in pending {
                 let k = term(p)
-                let weight = introduced.contains(families[k] ?? k) ? 0.02 : 1.0
-                return (p, Double(frequency(p)) * weight)
-            }.sorted { a, b in
-                a.1 == b.1 ? a.0.order < b.0.order : a.1 > b.1
-            }.map { $0.0 }
+                let weight: Int = introduced.contains(families[k] ?? k) ? 1 : 50
+                let score: Int = frequency(p) * weight
+                ranked.append((p, score))
+            }
+            ranked.sort { a, b in
+                if a.score != b.score { return a.score > b.score }
+                return a.position.order < b.position.order
+            }
+            pending = ranked.map { $0.position }
         }
 
         // Les variantes déjà rencontrées reviennent après les formes distinctes.
