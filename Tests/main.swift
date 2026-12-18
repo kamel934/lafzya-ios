@@ -1243,3 +1243,136 @@ do {
     precondition(PrecisionBand(89.96) == .orange && PrecisionBand(97.96) == .standard)
     print("OK — couleurs de précision et seuils après arrondi")
 }
+
+do {
+    let suite = "Planning-\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let learner = try Reader(corpus:corpus,defaults:prefs)
+    let course = learner.course, cal = Calendar.current
+    let base = CourseDay.monday(cal.date(from:DateComponents(year:2026,month:12,day:9))!)
+    func day(_ offset:Int) -> Date { cal.date(byAdding:.day,value:offset,to:base)! }
+    precondition(cal.component(.weekday,from:base) == 2)
+    var plan = Curriculum()
+    plan.period = .weeks
+    plan.unit = .verses
+    plan.amount = 3
+    let known = Set(([1]+Array(78...114)).flatMap { ch in
+        (1...corpus.chapters[ch-1].count).map { Study.key(ch,$0) }
+    })
+    precondition(known.count == 571)
+    let weak:Set<Int> = [1001,112001]
+    course.configure(plan,corpus:corpus,known:known,weak:weak,now:base)
+    let first = course.today!
+    precondition(first.pending.first == 1001...1001 && first.pending.count > 2)
+    precondition(first.pending.flatMap { Array($0) } == first.revision && first.lesson.isEmpty)
+    var preview = course.forecast(known:known)
+    let saved = prefs.data(forKey:"course.v1")
+    course.extend(&preview,through:day(13),weak:weak)
+    precondition(course.today == first && saved == prefs.data(forKey:"course.v1"))
+    for offset in [0,7] {
+        let week = (offset..<(offset+7)).flatMap { preview.days[day($0)]!.revision }
+        precondition(Set(week) == known && week.count == 571)
+    }
+    let queue = first.pending
+    let drill = learner.courseDrill(queue[...])!
+    precondition(learner.nextCourseDrill(after:drill) == nil)
+    course.credit(1001)
+    let second = learner.nextCourseDrill(after:drill)!
+    precondition(second.first.key == 112001 && second.hide && course.completed == 1)
+    let interrupted = course.today!
+    let copy = Course(defaults:prefs,corpus:corpus)
+    precondition(copy.today == interrupted && !interrupted.pending.contains(1001...1001))
+    // Une séance partielle, puis un jour manqué. Tout est repris dans le même cycle.
+    var covered:Set<Int> = [1001]
+    for i in 2..<7 {
+        course.refresh(known:known,weak:weak,now:day(i))
+        let pending = course.today!.pending.flatMap { Array($0) }
+        precondition(covered.isDisjoint(with:pending))
+        covered.formUnion(pending)
+        pending.forEach(course.credit)
+        precondition(course.today!.complete)
+    }
+    precondition(covered == known)
+    let restored = Course(defaults:prefs,corpus:corpus).forecast(known:known)
+    precondition(restored.days[base] == interrupted && restored.days[day(6)]!.complete)
+    let fatiha = Set(1001...1007)
+    plan.weekdays = [2,4,6]
+    course.configure(plan,corpus:corpus,known:fatiha,weak:[],now:day(7))
+    var week = course.forecast(known:fatiha)
+    course.extend(&week,through:day(13),weak:[])
+    precondition(week.days[day(7)]?.lesson == [114001,114002,114003])
+    precondition(week.days[day(9)]?.lesson == [114004,114005,114006])
+    precondition(week.days[day(11)]?.lesson == [113001,113002,113003])
+    for i in [8,10,12,13] { precondition(week.days[day(i)]?.total == 0) }
+    precondition(Set((7...13).flatMap { week.days[day($0)]!.revision }) == fatiha)
+    // La leçon non validée n'est pas consommée par la prévision.
+    course.refresh(known:fatiha,weak:[],now:day(9))
+    precondition(course.lesson == [114001,114002,114003])
+    plan.weekdays = Set(1...7)
+    course.configure(plan,corpus:corpus,known:fatiha,weak:[],now:day(14))
+    var small = course.forecast(known:fatiha)
+    course.extend(&small,through:day(20),weak:[])
+    for i in 14...20 { precondition(small.days[day(i)]?.revision.count == 1) }
+    plan.period = .months
+    plan.unit = .lines
+    plan.amount = 2
+    course.configure(plan,corpus:corpus,known:known,weak:weak,now:day(21))
+    var month = course.forecast(known:known)
+    course.extend(&month,through:day(51),weak:weak)
+    let cycle = (21...51).flatMap { month.days[day($0)]!.revision }
+    precondition(Set(cycle) == known && cycle.count == known.count)
+    print("OK — planning, 571 versets, passages disjoints, reprise, calendrier, repos, mois et historique.")
+}
+
+do {
+    let suite = "Planning-Voix-\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let learner = try Reader(corpus:corpus,defaults:prefs)
+    var plan = Curriculum()
+    plan.period = .days
+    plan.unit = .verses
+    plan.amount = 2
+    let known:Set<Int> = [1001,1002,112001,112002]
+    let study = learner.study
+    study.replaceKnown(known)
+    let course = learner.course
+    course.configure(plan,corpus:corpus,known:known,weak:[])
+    let queue = course.today!.pending
+    precondition(queue == [114001...114002,1001...1002,112001...112002])
+    let first = learner.courseDrill(queue[...])!
+    let book = try corpus.read(114)
+    study.mask(false,at:first.first)
+    study.begin(at:first.first)
+    for i in 0..<book.verse(1).words.count {
+        study.follow(Position(chapter:114,verse:1,index:i),spanStart:nil,in:book)
+    }
+    study.finishSession()
+    precondition(course.completed == 0)
+    learner.launch(first)
+    precondition(study.masked && learner.position == first.first && learner.pending == first)
+    study.begin(at:first.first)
+    var current:Drill? = first
+    var turns = 0
+    while let range = current {
+        turns += 1
+        precondition(turns <= 3)
+        if turns > 1 {
+            learner.select(range.first)
+            study.nextExercise(range.first)
+        }
+        let reading = learner.reading
+        for n in range.first.verse...range.last.verse {
+            for i in 0..<reading.verse(n).words.count {
+                study.follow(Position(chapter:reading.chapter.id,verse:n,index:i),spanStart:nil,in:reading)
+            }
+            if n == range.first.verse { precondition(learner.nextCourseDrill(after:range) == nil) }
+        }
+        current = learner.nextCourseDrill(after:range)
+    }
+    study.finishSession()
+    precondition(turns == 3 && course.today!.complete && course.completed == 6)
+    precondition(study.memorized == known.union([114001,114002]))
+    print("OK — validation masquée, six versets suivis, trois passages et deux changements de sourate.")
+}

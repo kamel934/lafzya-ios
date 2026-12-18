@@ -24,6 +24,16 @@ struct SessionReport: View {
                     LabeledContent("Signalements", value: "\(report.errors.count)")
                     if !report.exam { LabeledContent("Mots avec indice", value: "\(report.hints.count)") }
                 } header: { Text(report.date.formatted(date: .abbreviated, time: .shortened)) }
+                if let day = reader.course.today, day.total > 0 {
+                    Button { reader.panel = .planning } label: {
+                        HStack {
+                            Label("Mon planning",systemImage:"calendar")
+                            Spacer()
+                            Text("\(day.done.count) / \(day.total)").monospacedDigit()
+                            Image(systemName:"chevron.right").font(.caption)
+                        }
+                    }
+                }
                 if !report.errors.isEmpty {
                     Section("Mots à reprendre") {
                         let byWord = Dictionary(grouping: report.errors, by: \.position)

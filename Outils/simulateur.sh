@@ -44,6 +44,8 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture Suivi -PageTest -Suivi
     capture Historique -PageTest -Suivi -HistoriqueSourate
     capture Programme -PageTest -Exemple -Programme
+    capture Planning -PageTest -Planning
+    capture Demain -PageTest -Planning -Demain
     capture Detail -PageTest -Suivi -HistoriqueSourate -Detail
     capture VersetSaute -PageTest -Suivi -VersetSaute
     capture SansTajwid -PageTest -Suivi -VersetSaute -SansTajwid

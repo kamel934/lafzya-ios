@@ -24,6 +24,7 @@ struct Drill: Equatable {
     var express = false
     var hide = true
     var cue = 0
+    var courseTail: ArraySlice<ClosedRange<Int>>?
     func contains(_ p: Position) -> Bool { (first.order...last.order).contains(p.order) }
 }
 
@@ -54,6 +55,18 @@ extension Reader {
             let last = next.verse > 1 ? next.key-1 : Study.key(next.chapter-1,corpus.chapters[next.chapter-2].count)
             return drill(from: first, through: last)
         }
+    }
+
+    func courseDrill(_ queue:ArraySlice<ClosedRange<Int>>) -> Drill? {
+        guard let range = queue.first, var drill = drill(from:range.lowerBound,through:range.upperBound) else { return nil }
+        drill.courseTail = queue.dropFirst()
+        return drill
+    }
+
+    func nextCourseDrill(after current:Drill) -> Drill? {
+        guard let tail = current.courseTail, !tail.isEmpty, let day = course.today,
+              day.done.isSuperset(of:current.first.key...current.last.key) else { return nil }
+        return courseDrill(tail)
     }
 
     func launch(_ drill: Drill) {

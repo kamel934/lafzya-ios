@@ -182,7 +182,20 @@ import AVFAudio
                 reader.study.replaceKnown(known)
                 reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[])
             }
-            if args.contains("-Modes") { choices = true }
+            if args.contains("-Demain") { reader.panel = .planning }
+            else if args.contains("-Planning") {
+                var demo = Curriculum()
+                demo.period = .weeks
+                demo.unit = .verses
+                let known = Set([1,111,112,113,114].flatMap { ch in
+                    (1...reader.corpus.chapters[ch-1].count).map { Study.key(ch,$0) }
+                })
+                reader.study.replaceKnown(known)
+                reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[1001,112001])
+                if let key = reader.course.revision.first { reader.course.credit(key) }
+                reader.panel = .planning
+            }
+            else if args.contains("-Modes") { choices = true }
             else if args.contains("-Reglages") { reader.panel = .options }
             else if args.contains("-Programme") { reader.panel = .program }
             else if args.contains("-Quiz") { reader.panel = .quiz }
@@ -297,6 +310,15 @@ import AVFAudio
             } message: { Text(speaker.message ?? "") }
     }
 
+    private var toolbarDetail: String {
+        if let drill = voice.drill, drill.courseTail != nil {
+            let from = drill.first.verse, to = drill.last.verse
+            let verses = from == to ? "Verset \(from)" : "Versets \(from) à \(to)"
+            return "\(verses)  ·  Page \(reader.page)"
+        }
+        return "Page \(reader.page)  ·  Juz \(reader.section.juz)  ·  Hizb \(reader.section.hizb)"
+    }
+
     private var toolbar: some View {
         HStack(spacing: 0) {
             optionsMenu
@@ -308,7 +330,7 @@ import AVFAudio
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(palette.berry)
                     }
-                    Text("Page \(reader.page)  ·  Juz \(reader.section.juz)  ·  Hizb \(reader.section.hizb)")
+                    Text(toolbarDetail)
                         .font(.system(size: 12, weight: .medium)).monospacedDigit()
                         .foregroundStyle(palette.muted)
                 }
@@ -316,7 +338,7 @@ import AVFAudio
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel("\(reader.reading.chapter.name), page \(reader.page) sur 604, juz \(reader.section.juz), hizb \(reader.section.hizb)")
+            .accessibilityLabel("\(reader.reading.chapter.name), \(toolbarDetail)")
             .accessibilityHint("Choisir une page, une sourate ou un verset")
             Button { reader.toggleBookmark() } label: {
                 Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill")

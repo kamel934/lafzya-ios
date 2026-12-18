@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum Panel: String, Identifiable {
-    case home, tafsir, program, quiz, vocabulary, readingLog
+    case home, tafsir, program, planning, quiz, vocabulary, readingLog
     case emptyReport, report, chapters, search, options, history, bookmarks, stats
     var id: String { rawValue }
 }

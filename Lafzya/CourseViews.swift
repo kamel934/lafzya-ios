@@ -2,52 +2,308 @@ import SwiftUI
 
 struct DayLesson: View {
     let reader: Reader
-    private var course: Course { reader.course }
+    private var palette: Palette { Palette(night:reader.night) }
     var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("Ma séance du jour").font(.system(.title3,design:.serif).bold())
-            VStack(spacing:8) {
-                if course.planned == 0 {
-                    Text(course.settings?.includes(Date()) == false ? "Jour de repos" : "Rien de prévu aujourd’hui")
-                } else if course.completed == course.planned {
-                    Label("Séance terminée",systemImage:"checkmark.circle.fill")
+        NavigationLink(value:Panel.planning) {
+            VStack(alignment:.leading,spacing:13) {
+                HStack {
+                    Label("Mon planning",systemImage:"calendar")
+                        .font(.system(.headline,design:.serif))
+                    Spacer()
+                    Text("Voir la semaine").font(.caption.weight(.medium))
+                    Image(systemName:"chevron.right").font(.caption.bold())
+                }.foregroundStyle(palette.berry)
+                Divider()
+                if let day = reader.course.today, day.total > 0 {
+                    HStack {
+                        Text(day.complete ? "Séance terminée" : "Aujourd’hui").font(.subheadline.bold())
+                        Spacer()
+                        Text("\(day.done.count) / \(day.total) versets").font(.footnote.weight(.medium)).monospacedDigit()
+                    }
+                    ProgressView(value:Double(day.done.count),total:Double(day.total)).tint(palette.berry)
+                    if !day.lesson.isEmpty { summary("Apprendre",keys:day.lesson,day:day) }
+                    if !day.revision.isEmpty { summary("Réviser",keys:day.revision,day:day) }
                 } else {
-                    activity("Apprendre",keys:course.lesson)
-                    if !course.lesson.isEmpty && !course.revision.isEmpty { Divider() }
-                    activity("Réviser",keys:course.revision)
+                    Text(reader.course.settings?.includes(Date()) == false ? "Jour de repos" : "Rien de prévu aujourd’hui")
+                        .font(.subheadline)
                 }
-            }.frame(maxWidth:.infinity).padding(14).lafzyaCard(Palette(night:reader.night))
-        }
+            }
+            .foregroundStyle(palette.accent).padding(16).lafzyaCard(palette)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
-    @ViewBuilder private func activity(_ title:String,keys:[Int]) -> some View {
-        if let key = keys.first {
-            let count = zip(keys,keys.dropFirst()).prefix { $0.1 == $0.0 + 1 }.count
-            if let drill = reader.drill(from:key,through:key+count) {
-                NavigationLink {
-                    List {
-                        Section {
-                            Text(reader.description(of:Array(keys.prefix(count+1)))).font(.title2.bold())
-                            Button {
-                                reader.open(drill.first.chapter,at:drill.first)
-                                reader.study.mask(false,at:drill.first)
-                            } label: { Label("Lire le passage",systemImage:"book") }
-                            Button { reader.launch(drill) } label: { Label("Réciter de mémoire",systemImage:"mic.fill") }
-                        } header: { Text(title) } footer: {
-                            Text("Chaque verset doit être récité en entier au micro, texte masqué. Les passages suivants restent dans la séance du jour.")
+    private func summary(_ title:String,keys:[Int],day:CourseDay) -> some View {
+        let count = day.done.intersection(keys).count
+        return HStack {
+            Image(systemName:count == keys.count ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(count == keys.count ? palette.berry : palette.muted)
+            Text(title)
+            Spacer()
+            Text("\(count) / \(keys.count)").monospacedDigit()
+        }.font(.subheadline)
+    }
+}
+
+struct CoursePlanner: View {
+    let reader: Reader
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var selected = Calendar.current.startOfDay(for:Date())
+    @State private var forecast: Course.Forecast?
+    @State private var today = Calendar.current.startOfDay(for:Date())
+    private var palette: Palette { Palette(night:reader.night) }
+    private var course: Course { reader.course }
+    private var week: [Date] {
+        let monday = CourseDay.monday(selected)
+        return (0..<7).compactMap { Calendar.current.date(byAdding:.day,value:$0,to:monday) }
+    }
+    private var current: CourseDay? { forecast?.days[selected] }
+    private var french: Locale { Locale(identifier:"fr_FR") }
+
+    var body: some View {
+        VStack(spacing:0) {
+            calendar.padding(.horizontal,16).padding(.vertical,10)
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:16) {
+                    heading
+                    if let day = current, day.total > 0 {
+                        if !day.lesson.isEmpty { passages(day,learning:true) }
+                        if !day.revision.isEmpty { passages(day,learning:false) }
+                        if selected == today && !day.complete {
+                            Text("Touche un passage pour le lire. Pour le valider, récite chaque verset en entier au micro, texte masqué.")
+                                .font(.footnote).foregroundStyle(palette.muted)
+                        } else if selected > today {
+                            Text("Prévision ajustée après chaque séance selon tes acquis et les passages à reprendre.")
+                                .font(.footnote).foregroundStyle(palette.muted)
+                        } else if selected < today && !day.complete {
+                            Text("Les passages restés à faire ont été remis au programme.")
+                                .font(.footnote).foregroundStyle(palette.muted)
                         }
-                    }.navigationTitle(title)
-                } label: {
-                    HStack {
-                        Image(systemName:title == "Apprendre" ? "book" : "arrow.triangle.2.circlepath").foregroundStyle(Palette(night:reader.night).berry)
-                        Text(title).font(.subheadline.bold())
-                        Spacer()
-                        Text(reader.description(of:keys)).font(.subheadline)
-                        Image(systemName:"chevron.right").font(.caption.bold())
-                    }.frame(minHeight:44).contentShape(Rectangle())
+                    } else { emptyDay }
+                }.padding(.horizontal,18).padding(.top,8).padding(.bottom,24)
+            }.id(selected)
+            if let day = current, selected == today, !day.complete, day.total > 0 {
+                Button { recite(day.pending) } label: {
+                    Label(day.done.isEmpty ? "Réciter la séance" : "Reprendre la séance",systemImage:"mic.fill")
+                        .font(.headline).frame(maxWidth:.infinity,minHeight:50)
+                        .foregroundStyle(.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:16))
+                }.padding(.horizontal,18).padding(.vertical,8).background(palette.canvas)
+            }
+        }
+        .navigationTitle("Mon planning")
+        .toolbar {
+            if selected != today {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("Aujourd’hui") { select(today) }.font(.subheadline.weight(.semibold))
                 }
             }
         }
+        .foregroundStyle(palette.accent).buttonStyle(.plain)
+        .onAppear {
+            reload()
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-Demain") {
+                select(Calendar.current.date(byAdding:.day,value:1,to:today) ?? today)
+            }
+            #endif
+        }
+        .onChange(of:phase) { _, value in if value == .active { reload() } }
+        .onReceive(NotificationCenter.default.publisher(for:.NSCalendarDayChanged)) { _ in reload() }
+    }
+
+    private func reload() {
+        let now = Date(), date = Calendar.current.startOfDay(for:now)
+        if selected == today { selected = date }
+        today = date
+        reader.refreshCourse(now:now)
+        forecast = course.forecast(known:reader.study.memorized)
+        extend(through:selected)
+    }
+
+    private func extend(through date:Date) {
+        guard var copy = forecast,
+              let end = Calendar.current.date(byAdding:.day,value:6,to:CourseDay.monday(date)),
+              end > today, copy.days[end] == nil else { return }
+        course.extend(&copy,through:end,weak:reader.study.weakForReview)
+        forecast = copy
+    }
+
+    private func select(_ date:Date) {
+        extend(through:date)
+        withAnimation(reduced ? nil : .easeOut(duration:0.14)) { selected = date }
+    }
+
+    private func changeWeek(_ offset:Int) {
+        if let date = Calendar.current.date(byAdding:.day,value:offset*7,to:selected) { select(date) }
+    }
+
+    private var calendar: some View {
+        let dates = week
+        let planned = dates.compactMap { forecast?.days[$0] }.filter { $0.total > 0 }
+        let completed = planned.filter(\.complete).count
+        let first = dates.first ?? selected, last = dates.last ?? selected
+        let earliest = forecast?.days.keys.min() ?? today
+        return VStack(spacing:9) {
+            HStack(spacing:0) {
+                Button { changeWeek(-1) } label: {
+                    Image(systemName:"chevron.left").frame(width:44,height:44).contentShape(Rectangle())
+                }.disabled(first <= earliest).opacity(first <= earliest ? 0.3 : 1)
+                    .accessibilityLabel("Semaine précédente")
+                Text(weekTitle(first,last)).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(maxWidth:.infinity)
+                Button { changeWeek(1) } label: {
+                    Image(systemName:"chevron.right").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Semaine suivante")
+            }
+            HStack(spacing:0) {
+                ForEach(dates,id:\.self) { date in calendarDay(date) }
+            }
+            if !planned.isEmpty {
+                HStack(spacing:10) {
+                    Text("Séances terminées").font(.caption)
+                    ProgressView(value:Double(completed),total:Double(planned.count))
+                        .tint(Palette.apricot).accessibilityHidden(true)
+                    Text("\(completed) / \(planned.count)").font(.caption.bold()).monospacedDigit()
+                }.padding(.horizontal,13).padding(.vertical,6)
+            }
+        }.foregroundStyle(.white).padding(.horizontal,6).padding(.top,2).padding(.bottom,11)
+            .background(Evening())
+    }
+
+    private func weekTitle(_ first:Date,_ last:Date) -> String {
+        let same = Calendar.current.isDate(first,equalTo:last,toGranularity:.month)
+        let left = same ? first.formatted(.dateTime.day().locale(french)) :
+            first.formatted(.dateTime.day().month(.abbreviated).locale(french))
+        return left + " – " + last.formatted(.dateTime.day().month(.abbreviated).year().locale(french))
+    }
+
+    private func calendarDay(_ date:Date) -> some View {
+        let day = forecast?.days[date]
+        let active = date == selected, finished = day?.complete == true
+        let planned = (day?.total ?? 0) > 0
+        let number = Calendar.current.component(.day,from:date)
+        let weekday = Calendar.current.component(.weekday,from:date)
+        let color = active ? Palette.mulberry : (date == today ? Palette.apricot : Color.white)
+        return Button { select(date) } label: {
+            VStack(spacing:4) {
+                Text(String(Curriculum.names[weekday-1].prefix(1))).font(.caption2.weight(.medium))
+                Text("\(number)").font(.system(.subheadline,design:.rounded).bold()).monospacedDigit()
+                if finished {
+                    Image(systemName:"checkmark").font(.system(size:10,weight:.bold)).frame(height:10)
+                } else {
+                    Circle().fill(active ? Palette.mulberry : Palette.apricot).frame(width:5,height:5)
+                        .opacity(planned ? 1 : 0).frame(height:10)
+                }
+            }.foregroundStyle(color).frame(maxWidth:.infinity).padding(.vertical,7)
+                .background(active ? Palette.apricot : Color.clear,in:RoundedRectangle(cornerRadius:14))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(french)))
+        .accessibilityValue(finished ? "Séance terminée" : planned ? "\(day?.total ?? 0) versets" : "Aucune séance")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var heading: some View {
+        let date = selected.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(french))
+        return VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Text(date.prefix(1).uppercased() + date.dropFirst()).font(.system(.title3,design:.serif).bold())
+                Spacer()
+                if selected >= today {
+                    Text(selected == today ? "Aujourd’hui" : "Prévision")
+                        .font(.caption.weight(.semibold)).foregroundStyle(palette.berry)
+                        .padding(.horizontal,9).padding(.vertical,5).background(palette.selection,in:Capsule())
+                }
+            }
+            if let day = current, day.total > 0 {
+                HStack(spacing:10) {
+                    if selected <= today {
+                        ProgressView(value:Double(day.done.count),total:Double(day.total)).tint(palette.berry)
+                        Text(day.complete ? "Séance terminée" : "\(day.done.count) / \(day.total) versets")
+                    } else {
+                        Text("\(day.total) \(day.total == 1 ? "verset prévu" : "versets prévus")")
+                    }
+                }.font(.footnote.weight(.medium)).foregroundStyle(palette.muted).monospacedDigit()
+            }
+        }
+    }
+
+    private var emptyDay: some View {
+        let rest = current != nil && course.settings?.includes(selected) == false
+        return VStack(spacing:10) {
+            Image(systemName:rest ? "moon.stars" : "calendar").font(.title2).foregroundStyle(palette.berry)
+            Text(rest ? "Jour de repos" : selected < today ? "Aucune séance enregistrée" : "Aucun passage prévu")
+                .font(.headline)
+        }.frame(maxWidth:.infinity).padding(.vertical,32).lafzyaCard(palette)
+    }
+
+    private func passages(_ day:CourseDay,learning:Bool) -> some View {
+        let keys = learning ? day.lesson : day.revision
+        let groups = CourseDay.passages(keys)
+        return LazyVStack(alignment:.leading,spacing:5) {
+            HStack(spacing:9) {
+                Image(systemName:learning ? "book" : "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.semibold)).frame(width:30,height:30)
+                    .foregroundStyle(learning ? palette.berry : Palette.mulberry)
+                    .background(learning ? palette.selection : Palette.apricot.opacity(0.88),in:Circle())
+                Text(learning ? "Apprendre" : "Réviser").font(.headline)
+                Spacer()
+                Text("\(keys.count) \(keys.count == 1 ? "verset" : "versets")")
+                    .font(.footnote).foregroundStyle(palette.muted)
+            }.padding(.bottom,4)
+            ForEach(groups,id:\.lowerBound) { range in
+                Divider()
+                passage(range,day:day)
+            }
+        }.padding(15).lafzyaCard(palette)
+    }
+
+    private func passage(_ range:ClosedRange<Int>,day:CourseDay) -> some View {
+        let first = Position.first(range.lowerBound)
+        let last = range.upperBound % 1000
+        let name = reader.corpus.chapters[first.chapter-1].name
+        let pending = range.filter { !day.done.contains($0) }
+        let title = first.verse == last ? "Verset \(last)" : "Versets \(first.verse) à \(last)"
+        return HStack(spacing:8) {
+            Button {
+                reader.open(first.chapter,at:first)
+                reader.study.mask(false,at:first)
+            } label: {
+                HStack(spacing:10) {
+                    if pending.isEmpty {
+                        Image(systemName:"checkmark.circle.fill").foregroundStyle(palette.berry)
+                    } else {
+                        Image(systemName:"book.pages").foregroundStyle(palette.muted)
+                    }
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(name).font(.subheadline.weight(.semibold))
+                        Text(title).font(.footnote).foregroundStyle(palette.muted)
+                    }
+                    Spacer(minLength:0)
+                    if !pending.isEmpty && pending.count < range.count {
+                        Text("\(range.count-pending.count)/\(range.count)").font(.caption.monospacedDigit())
+                    }
+                    if selected != today || pending.isEmpty {
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(palette.muted)
+                    }
+                }.frame(minHeight:49).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Lire \(name), \(title)" + (pending.isEmpty ? ", terminé" : ""))
+            if selected == today && !pending.isEmpty {
+                Button { recite(CourseDay.passages(pending)) } label: {
+                    Image(systemName:"mic.fill").font(.subheadline)
+                        .foregroundStyle(palette.berry).frame(width:38,height:38)
+                        .background(palette.selection,in:Circle()).frame(width:44,height:44)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel("Réciter uniquement \(name), \(title)")
+            }
+        }
+    }
+
+    private func recite(_ queue:[ClosedRange<Int>]) {
+        guard Calendar.current.isDateInToday(selected) else { reload(); return }
+        if let first = reader.courseDrill(queue[...]) { reader.launch(first) }
     }
 }
 

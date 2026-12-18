@@ -20,6 +20,7 @@ struct PanelView: View {
                 .navigationTitle("Parcourir")
         case .options: options.navigationTitle("Réglages")
         case .program: CourseView(reader:reader)
+        case .planning: CoursePlanner(reader:reader)
         case .quiz: QuizView(reader:reader)
         case .report: SessionReport(reader: reader)
         case .emptyReport:

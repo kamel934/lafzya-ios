@@ -54,8 +54,38 @@ struct Curriculum: Codable, Equatable {
     }
 }
 
+struct CourseDay: Codable, Equatable, Identifiable {
+    let date: Date
+    var lesson: [Int] = []
+    var revision: [Int] = []
+    var done: Set<Int> = []
+    var id: Date { date }
+    var total: Int { lesson.count + revision.count }
+    var complete: Bool { total > 0 && done.count == total }
+    var pending: [ClosedRange<Int>] {
+        [lesson, revision].flatMap { Self.passages($0.filter { !done.contains($0) }) }
+    }
+
+    // Conserver l’ordre de priorité, même si deux passages appartiennent à la même sourate.
+    static func passages(_ keys:[Int]) -> [ClosedRange<Int>] {
+        var ranges = [ClosedRange<Int>]()
+        for key in keys {
+            if let last = ranges.last, last.upperBound + 1 == key, last.lowerBound/1000 == key/1000 {
+                ranges[ranges.count-1] = last.lowerBound...key
+            } else { ranges.append(key...key) }
+        }
+        return ranges
+    }
+
+    static func monday(_ date:Date) -> Date {
+        let c = Calendar.current
+        let offset = (c.component(.weekday,from:date) + 5) % 7
+        return c.date(byAdding:.day,value: -offset,to:c.startOfDay(for:date)) ?? date
+    }
+}
+
 @Observable final class Course {
-    private struct Record: Codable {
+    fileprivate struct Record: Codable {
         var settings: Curriculum?
         var cycle: Date?
         var reviewed = Set<Int>()
@@ -64,6 +94,12 @@ struct Curriculum: Codable, Equatable {
         var revision = [Int]()
         var practiced = Set<Int>()
         var pendingReview = [Int]()
+        var history: [CourseDay]?
+        var snapshot: CourseDay? {
+            guard let day else { return nil }
+            return CourseDay(date:day,lesson:lesson,revision:revision,
+                             done:practiced.intersection(lesson + revision))
+        }
     }
     private let defaults: UserDefaults
     private let reviews: Revisions?
@@ -100,6 +136,7 @@ struct Curriculum: Codable, Equatable {
         let old = data
         data = Record()
         data.settings = plan
+        data.history = old.history
         if let day = old.day, Calendar.current.isDate(day,inSameDayAs:now) {
             data.practiced = old.practiced
             data.reviewed = old.practiced
@@ -139,59 +176,109 @@ struct Curriculum: Codable, Equatable {
         return date
     }
 
-    func refresh(known: Set<Int>, weak: Set<Int>, now: Date = Date()) {
+    var today: CourseDay? { data.snapshot }
+
+    func refresh(known:Set<Int>, weak:Set<Int>, now:Date = Date()) {
         guard let plan = settings else { return }
-        let cal = Calendar.current, day = cal.startOfDay(for:now)
+        let day = Calendar.current.startOfDay(for:now)
         guard data.day != day else { return }
-        if !revision.isEmpty { data.pendingReview = revision }
-        if data.day != nil { data.practiced.removeAll() }
-        data.day = day
-        data.lesson = []
-        data.revision = []
-        guard plan.includes(day) else { save(); return }
-        if data.cycle == nil || day >= (cycleEnd ?? day) {
-            if data.cycle != nil {
-                let carried = known.subtracting(data.reviewed)
-                data.pendingReview = carried.sorted()
-                data.reviewed.removeAll()
-            }
-            data.cycle = day
+        var state = data
+        if let prior = state.snapshot, prior.date < day {
+            var history = state.history ?? []
+            history.append(prior)
+            // Garder les dates récentes sans faire grossir indéfiniment les préférences.
+            var volume = history.reduce(0) { $0 + $1.total }
+            while history.count > 90 || volume > 24000 { volume -= history.removeFirst().total }
+            state.history = history
         }
-        let fresh = keys.filter { !known.contains($0) }
-        data.lesson = batch(fresh,plan:plan)
-        let remaining = known.subtracting(data.reviewed).subtracting(data.practiced)
-        let late = Set(data.pendingReview)
-        // Si on attend la prochaine journée autorisée, quels versets risquent d'être oubliés ?
+        advance(&state, plan:plan, known:known, weak:weak, now:now)
+        data = state
+        save()
+    }
+
+    // Une prévision possède sa propre copie du cycle. Consulter le calendrier ne
+    // modifie ni les données enregistrées ni les cartes FSRS.
+    struct Forecast {
+        fileprivate var state: Record
+        fileprivate var known: Set<Int>
+        fileprivate var assumed = Set<Int>()
+        fileprivate(set) var days: [Date:CourseDay]
+    }
+
+    func forecast(known:Set<Int>) -> Forecast {
+        var days = [Date:CourseDay]()
+        for day in data.history ?? [] { days[day.date] = day }
+        if let day = today { days[day.date] = day }
+        return Forecast(state:data,known:known,days:days)
+    }
+
+    func extend(_ forecast:inout Forecast, through end:Date, weak:Set<Int>) {
+        guard let plan = forecast.state.settings else { return }
+        let cal = Calendar.current
+        while let date = forecast.state.day, date < end,
+              let next = cal.date(byAdding:.day,value:1,to:date) {
+            let scheduled = forecast.state.lesson + forecast.state.revision
+            forecast.known.formUnion(forecast.state.lesson)
+            forecast.assumed.formUnion(scheduled)
+            forecast.state.reviewed.formUnion(scheduled)
+            forecast.state.practiced.formUnion(scheduled)
+            advance(&forecast.state,plan:plan,known:forecast.known,weak:weak,now:next,assumed:forecast.assumed)
+            forecast.days[next] = forecast.state.snapshot
+        }
+    }
+
+    private func advance(_ state:inout Record, plan:Curriculum, known:Set<Int>, weak:Set<Int>,
+                         now:Date, assumed:Set<Int> = []) {
+        let cal = Calendar.current, day = cal.startOfDay(for:now)
+        let pending = state.revision.filter { !state.practiced.contains($0) }
+        if !pending.isEmpty { state.pendingReview = pending }
+        if state.day != nil { state.practiced.removeAll() }
+        state.day = day
+        state.lesson = []
+        state.revision = []
+        guard plan.includes(day) else { return }
+        if state.cycle == nil || day >= plan.end(after:state.cycle ?? day) {
+            if state.cycle != nil {
+                state.pendingReview = known.subtracting(state.reviewed).sorted()
+                state.reviewed.removeAll()
+            }
+            state.cycle = day
+        }
+        let end = plan.end(after:state.cycle ?? day)
+        state.lesson = batch(keys.filter { !known.contains($0) },plan:plan)
+        let remaining = known.subtracting(state.reviewed).subtracting(state.practiced)
+        let late = Set(state.pendingReview)
         let horizon = nextDay(after:now,plan:plan)
         let cards = reviews?.cards ?? [:]
-        var forecast = [Int:Double]()
-        for key in known where cards[key] != nil {
-            forecast[key] = reviews?.recall(key,at:horizon)
+        var recall = [Int:Double]()
+        // Ne pas répéter chaque jour une ancienne alerte après une réussite supposée.
+        for key in known where cards[key] != nil && !assumed.contains(key) {
+            recall[key] = reviews?.recall(key,at:horizon)
         }
-        // Les acquis déclarés sans historique sont placés au seuil de rétention.
         func priority(_ k:Int) -> (Int,Int,Double,Int) {
-            (late.contains(k) ? 0 : 1, weak.contains(k) ? 0 : 1, forecast[k] ?? 0.90, k)
+            (late.contains(k) ? 0 : 1, weak.contains(k) ? 0 : 1, recall[k] ?? 0.90, k)
         }
-        let ordered = remaining.sorted { priority($0) < priority($1) }
-        var date = day, days = 1
-        while let end = cycleEnd {
-            date = nextDay(after:date,plan:plan)
-            if date >= end { break }
-            days += 1
-        }
+        let ordered = late.isEmpty && weak.isEmpty && recall.isEmpty
+            ? remaining.sorted() : remaining.sorted { priority($0) < priority($1) }
+        let span = max(1,cal.dateComponents([.day],from:day,to:end).day ?? 1)
+        let weekday = cal.component(.weekday,from:day)
+        var days = (span / 7) * plan.weekdays.count
+        for offset in 0..<(span % 7) where plan.weekdays.contains((weekday-1+offset)%7+1) { days += 1 }
+        days = max(1,days)
         let weight = ordered.reduce(0) { $0 + max(1,lines[$1]?.count ?? 1) }
         let target = (weight + days - 1) / days
+        // Éviter qu’un arrondi ne laisse les derniers jours vides.
+        let maximum = max(1,ordered.count - days + 1)
         var sum = 0
-        for key in ordered {
+        for key in ordered.prefix(maximum) {
             if sum >= target { break }
-            data.revision.append(key)
+            state.revision.append(key)
             sum += max(1,lines[key]?.count ?? 1)
         }
-        // Une reprise ne remplace jamais un verset du tour complet. Limiter le
-        // supplément à un cinquième du volume du jour, ou un seul verset long.
-        let repeats = known.intersection(data.reviewed).subtracting(data.practiced).filter { key in
+        // Les reprises supplémentaires ne retirent aucun verset du tour complet.
+        let repeats = known.intersection(state.reviewed).subtracting(state.practiced).filter { key in
             guard let card = cards[key], let last = card.lastReview, last < day else { return false }
-            return card.due < horizon && (forecast[key] ?? 1) < 0.90
+            return card.due < horizon && (recall[key] ?? 1) < 0.90
         }.sorted { priority($0) < priority($1) }
         let limit = max(1,target / 5)
         var allowance = limit
@@ -199,10 +286,9 @@ struct Curriculum: Codable, Equatable {
             if allowance <= 0 { break }
             let size = max(1,lines[key]?.count ?? 1)
             if size > allowance && allowance != limit { continue }
-            data.revision.append(key)
+            state.revision.append(key)
             allowance -= size
         }
-        save()
     }
 
     func credit(_ key: Int) {
@@ -216,7 +302,8 @@ struct Curriculum: Codable, Equatable {
         guard settings != nil else { return }
         data.reviewed.formIntersection(known)
         data.revision.removeAll { !known.contains($0) }
-        data.lesson.removeAll { known.contains($0) && !data.practiced.contains($0) }
+        let practiced = data.practiced
+        data.lesson.removeAll { known.contains($0) && !practiced.contains($0) }
         save()
     }
 }

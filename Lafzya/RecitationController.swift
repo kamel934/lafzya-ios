@@ -72,10 +72,13 @@ final class RecitationController {
         guard let p = interrupted, !active else { return }
         var range = interruptedDrill
         if let old = range, old.contains(p) {
-            range = Drill(first: p, last: old.last, exam: old.exam, hide: old.hide)
+            // Reprendre le verset interrompu en entier pour que la validation reste possible.
+            let resume = old.courseTail == nil ? p : Position.first(p.key)
+            range = Drill(first: resume, last: old.last, exam: old.exam, hide: old.hide, courseTail: old.courseTail)
         }
-        reader.select(p)
-        if reader.study.masked { reader.study.maskFromWord(p) }
+        let resume = range?.first ?? p
+        reader.select(resume)
+        if reader.study.masked { reader.study.maskFromWord(resume) }
         start(.fromVerse, reader: reader, guided: range)
     }
 
@@ -191,7 +194,12 @@ final class RecitationController {
                         consume(event, reader: reader, move: true)
                         if reader.failed || arrived { break }
                     }
-                    guard arrived && !reader.failed && !remaining.isEmpty else { break }
+                    guard arrived && !reader.failed else { break }
+                    if let current = drill, current.courseTail != nil {
+                        guard let next = reader.nextCourseDrill(after:current) else { break }
+                        remaining = [next]
+                    }
+                    guard !remaining.isEmpty else { break }
                     inactivity?.cancel()
                     let final = try await mic?.stop()
                     mic = nil
@@ -200,10 +208,12 @@ final class RecitationController {
                     try Task.checkCancellation()
                     let next = remaining.removeFirst()
                     drill = next
+                    order = PassageOrder()
                     arrived = false
                     paused = false
                     state = .preparing
                     reader.select(next.first)
+                    guard !reader.failed, reader.position == next.first else { break }
                     reader.study.nextExercise(next.first)
                     lastLocked = nil
                     lastBook = nil
