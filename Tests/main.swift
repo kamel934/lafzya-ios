@@ -3,8 +3,8 @@ import Foundation
 import CoreGraphics
 #endif
 
-let corpus = try Corpus(directory: URL(fileURLWithPath: "Bayan/Corpus", isDirectory: true))
-let suite = "Bayan-Tests-\(UUID().uuidString)"
+let corpus = try Corpus(directory: URL(fileURLWithPath: "Lafzya/Corpus", isDirectory: true))
+let suite = "Lafzya-Tests-\(UUID().uuidString)"
 let settings = UserDefaults(suiteName: suite)!
 defer { settings.removePersistentDomain(forName: suite) }
 let reader = try Reader(corpus: corpus, defaults: settings)
@@ -138,7 +138,7 @@ struct AudioIndex: Decodable {
     }
     let ayahs: [Entry]
 }
-let audio = URL(fileURLWithPath: "Bayan/Corpus/Voice", isDirectory: true)
+let audio = URL(fileURLWithPath: "Lafzya/Corpus/Voice", isDirectory: true)
 let reference = try JSONDecoder().decode(AudioIndex.self, from: Data(contentsOf: audio.appendingPathComponent("reference/ref-v3.json")))
 let modelURL = audio.appendingPathComponent("tilawa-v3-lite-c16-l256-int8@1/model.onnx")
 let bytes = try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
@@ -256,7 +256,7 @@ mode.reveal(.word, in: nuh)
 precondition(mode.concealed(on: atlas.pages[569]).count == remaining.count - 1)
 print("OK — dévoilement du début de chacune des 604 pages, dont la transition de 70 à 71 et les indices.")
 
-let suite2 = "Bayan-Read-\(UUID().uuidString)"
+let suite2 = "Lafzya-Read-\(UUID().uuidString)"
 let pref2 = UserDefaults(suiteName: suite2)!
 defer { pref2.removePersistentDomain(forName: suite2) }
 let app = try Reader(corpus: corpus, defaults: pref2)
@@ -402,7 +402,7 @@ precondition(Rule.madda_obligatory_monfasel.highlight == .obligatory)
 precondition(Rule.madda_necessary.highlight == .necessary)
 print("OK — 8 teintes de tajwid de jour et de nuit, 18 règles pour le mot agrandi.")
 
-let searchFile = URL(fileURLWithPath: "Bayan/Corpus/recherche.sqlite")
+let searchFile = URL(fileURLWithPath: "Lafzya/Corpus/recherche.sqlite")
 let rain = try LocalSearch.find("PLUIE", in: searchFile, scope: .word)
 let heaven = nuh.verse(11).words[1].arabic
 let same = try LocalSearch.find(heaven, in: searchFile, scope: .identical)
@@ -848,7 +848,7 @@ do {
 print("OK — navigation par verset, persistance, changement de sourate et tafsir français et arabe.")
 
 do {
-    let source = URL(fileURLWithPath:"Bayan/Corpus/saadi-fr.json")
+    let source = URL(fileURLWithPath:"Lafzya/Corpus/saadi-fr.json")
     let sections = try JSONDecoder().decode([TafsirRequest.KutubSection].self,from:Data(contentsOf:source))
     let fixture = Data(#"<div class="book-translation-markdown prose" data-v-test><p>Un &amp; deux</p><p>Trois</p></div><div>Menu</div>"#.utf8)
     let parsed = try TafsirRequest.kutubText(fixture)
@@ -926,7 +926,7 @@ do {
 print("OK — As-Sa’di français hors connexion, décodage DEFLATE, bornes et données invalides.")
 
 for (edition, folder) in [(TafsirEdition.french,"TafsirFR"),(.saadiFrench,"SaadiFR")] {
-    let directory = URL(fileURLWithPath:"Bayan/Corpus/\(folder)",isDirectory:true)
+    let directory = URL(fileURLWithPath:"Lafzya/Corpus/\(folder)",isDirectory:true)
     guard FileManager.default.fileExists(atPath:directory.path) else { continue }
     var covered = 0
     for chapter in corpus.chapters {
@@ -1105,4 +1105,50 @@ do {
     restored.study.begin(at:restored.position,exam:true)
     precondition(!restored.showsTranslation(manual:true,playback:false,microphone:.following))
     print("OK — français au micro, persistance, suivi arabe, traduction manuelle, écoute, masquage et test.")
+}
+
+do {
+    let store = "Lafzya-Chapter-\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName:store)!
+    defer { prefs.removePersistentDomain(forName:store) }
+    let a = Position.first(111001), b = Position.first(112001)
+    let first = try corpus.read(111), second = try corpus.read(112)
+    let atlas = corpus.mushaf
+    let student = try Reader(corpus:corpus,defaults:prefs).study
+    student.feedback = .visual
+    student.checks = true
+    student.begin(at:a)
+    precondition(!student.finishSession())
+    student.begin(at:a,temporary:true)
+    student.follow(a,spanStart:a,in:first)
+    precondition(!student.finishSession() && student.chapterHistory(111,in:atlas).isEmpty)
+    student.begin(at:a)
+    student.follow(a,spanStart:a,in:first)
+    student.follow(Position(chapter:111,verse:1,index:1),spanStart:a,in:first)
+    student.check(id:"test",state:"confirmed",at:a,kind:.wrong)
+    let issue = student.eventID("test")
+    student.follow(b,spanStart:b,in:second)
+    precondition(student.liveSummary(for:111,in:atlas)?.score?.precisionPercent == 50)
+    precondition(student.liveSummary(for:112,in:atlas)?.score?.precisionPercent == 100)
+    precondition(student.liveSummary(for:113,in:atlas) == nil)
+    precondition(student.finishSession())
+    let restored = try Reader(corpus:corpus,defaults:prefs).study
+    let old = restored.chapterHistory(111,in:atlas)
+    precondition(old.count == 1 && old[0].rangeLabel == "Verset 1" && old[0].errors.first?.id == issue)
+    precondition(old[0].pages > 0 && old[0].score?.errorsPerPage == 1.0 / old[0].pages)
+    precondition(restored.chapterHistory(112,in:atlas).first?.score?.precisionPercent == 100)
+    restored.remove(issue)
+    precondition(restored.chapterHistory(111,in:atlas).first?.score?.precisionPercent == 100)
+    restored.checks = false
+    restored.begin(at:b)
+    restored.follow(b,spanStart:b,in:second)
+    precondition(restored.finishSession())
+    let list = restored.chapterHistory(112,in:atlas)
+    precondition(list.count == 2 && list[1].score == nil)
+    var legacy = try JSONSerialization.jsonObject(with:prefs.data(forKey:"study.reviews")!) as! [String:Any]
+    legacy.removeValue(forKey:"chapters")
+    prefs.set(try JSONSerialization.data(withJSONObject:legacy),forKey:"study.reviews")
+    let previous = Revisions(prefs)
+    precondition(previous.logs(for:111).isEmpty && previous.last != nil)
+    print("OK — historique par sourate, précision, corrections, anciennes données et séances temporaires")
 }

@@ -1,4 +1,250 @@
 import SwiftUI
+import Charts
+
+private func chapterNumber(_ n: Double) -> String {
+    if n > 0 && n < 0.1 { return "< 0,1" }
+    return n.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
+}
+
+private extension ChapterSummary {
+    var rate: String { score.map { chapterNumber($0.precisionPercent) + " %" } ?? "—" }
+    var average: String { score.map { chapterNumber($0.errorsPerPage) } ?? "—" }
+    var pageCount: String { chapterNumber(pages) + (pages >= 2 ? " pages" : " page") }
+    var errorCount: String { score == nil ? "Non évaluée" : "\(errors.count) " + (errors.count > 1 ? "erreurs" : "erreur") }
+}
+
+// L’historique reste au-dessus du lecteur pour conserver la séance et la position.
+struct ChapterHistory: View {
+    let reader: Reader
+    let chapter: Chapter
+    let voice: RecitationController
+    let close: () -> Void
+    private var palette: Palette { Palette(night:reader.night) }
+    @State private var archive: [ChapterSummary] = []
+    @State private var expanded: UUID?
+    @State private var book: Reading?
+    @State private var older: [ReviewItem] = []
+    @State private var showOlder = false
+    @State private var showLive = false
+
+    var body: some View {
+        let current = reader.study.liveSummary(for:chapter.id,in:reader.corpus.mushaf)
+        VStack(spacing:0) {
+            HStack(spacing:10) {
+                Button(action:close) {
+                    Image(systemName:"chevron.left").font(.body.bold()).frame(width:44,height:44)
+                }.accessibilityLabel("Retour au Moushaf")
+                VStack(alignment:.leading,spacing:1) {
+                    Text(chapter.name).font(.system(.title3,design:.serif).bold())
+                    Text("Historique de récitation").font(.caption).foregroundStyle(palette.muted)
+                }
+                Spacer()
+                if voice.active {
+                    Button { voice.stop(commitTail:true) } label: {
+                        HStack(spacing:7) {
+                            Image(systemName:"stop.fill")
+                            Text(voice.startedAt,style:.timer).fixedSize()
+                        }.font(.subheadline.bold()).monospacedDigit()
+                        .padding(.horizontal,12).frame(height:34)
+                        .background(palette.selection,in:Capsule()).frame(minHeight:44)
+                    }.accessibilityLabel("Arrêter la récitation")
+                }
+            }
+            .padding(.leading,4).padding(.trailing,16).padding(.vertical,7)
+            .background(palette.paper)
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:14) {
+                    if let current { liveCard(current) }
+                    else if voice.active {
+                        Label("Aucun mot évalué dans cette sourate pour le moment.",systemImage:"waveform")
+                            .font(.subheadline).foregroundStyle(palette.muted)
+                    }
+                    if archive.contains(where:{ $0.score != nil }) {
+                        ChapterTrend(sessions:archive.filter { $0.score != nil },palette:palette)
+                    }
+                    HStack {
+                        Text("Séances précédentes").font(.headline)
+                        Spacer()
+                        Text(String(archive.count)).font(.subheadline.bold()).foregroundStyle(palette.muted)
+                    }
+                    if archive.isEmpty {
+                        Label("Tes séances au micro apparaîtront ici une fois terminées.",systemImage:"clock.arrow.circlepath")
+                            .font(.subheadline).foregroundStyle(palette.muted).padding(16)
+                            .frame(maxWidth:.infinity,alignment:.leading).lafzyaCard(palette)
+                    }
+                    ForEach(archive.reversed()) { session in
+                        row(session)
+                    }
+                    if !older.isEmpty {
+                        DisclosureGroup("Autres signalements · \(older.count)",isExpanded:$showOlder) {
+                            if showOlder { details(older,dated:true) }
+                        }.font(.subheadline.bold()).padding(15).lafzyaCard(palette)
+                    }
+                    if reader.study.reviews.saveFailed {
+                        Text("L’enregistrement du dernier bilan a échoué.").foregroundStyle(.red)
+                    }
+                }.padding(16)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.accent)
+        .background(palette.canvas.ignoresSafeArea())
+        .accessibilityAction(.escape) { close() }
+        .onAppear { book = try? reader.corpus.read(chapter.id); load() }
+        .onChange(of:voice.active) { _,_ in load() }
+    }
+
+    private func load() {
+        let study = reader.study
+        let records = study.reviews.logs(for:chapter.id)
+        let linked = Set(records.flatMap(\.issueIDs)).union(study.sessionErrors.map(\.id))
+        older = study.history.filter { $0.position.chapter == chapter.id && !linked.contains($0.id) }
+        archive = study.chapterHistory(chapter.id,in:reader.corpus.mushaf)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-HistoriqueSourate"), let book {
+            archive = [3,2,4,1,2,1,0,2,0,1,0,0].enumerated().compactMap { offset,n in
+                var sample = Attempt()
+                sample.started = Date().addingTimeInterval(-Double(12-offset)*86400)
+                for v in 1...book.chapter.count {
+                    for i in book.verse(v).words.indices {
+                        sample.spoken.insert(Position(chapter:chapter.id,verse:v,index:i))
+                    }
+                }
+                for i in 0..<n {
+                    let p = Position(chapter:chapter.id,verse:i+1,index:0)
+                    sample.errors[String(i)] = ReviewItem(id:String(i),position:p,kind:.wrong,date:sample.started,manual:false)
+                }
+                return ChapterLog(chapter:chapter.id,attempt:sample).summary(in:reader.corpus.mushaf,issues:sample.errors)
+            }
+        }
+        #endif
+    }
+
+    private func liveCard(_ item:ChapterSummary) -> some View {
+        VStack(alignment:.leading,spacing:13) {
+            HStack {
+                VStack(alignment:.leading,spacing:6) {
+                    Label("Séance en cours",systemImage:"waveform").font(.subheadline.bold()).foregroundStyle(palette.berry)
+                    Text(item.rangeLabel).font(.headline)
+                    Text(item.pageCount).font(.caption).foregroundStyle(palette.muted)
+                }
+                Spacer()
+                ZStack {
+                    Circle().stroke(palette.rule,lineWidth:6)
+                    Circle().trim(from:0,to:CGFloat((item.score?.precisionPercent ?? 0)/100))
+                        .stroke(palette.berry,style:StrokeStyle(lineWidth:6,lineCap:.round))
+                        .rotationEffect(.degrees(-90))
+                    Text(item.rate).font(.system(.body,design:.rounded).bold()).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7).padding(5)
+                }.frame(width:80,height:80).accessibilityLabel("Précision \(item.rate)")
+            }
+            Divider()
+            Button { showLive.toggle() } label: {
+                HStack {
+                    Text(item.errorCount).foregroundStyle(palette.berry)
+                    Spacer()
+                    Text(item.average + " / page")
+                    if !item.errors.isEmpty { Image(systemName:showLive ? "chevron.up" : "chevron.down") }
+                }.font(.subheadline.bold()).contentShape(Rectangle())
+            }.disabled(item.errors.isEmpty)
+            if showLive { details(item.errors) }
+        }.padding(16).lafzyaCard(palette)
+    }
+
+    private func row(_ item:ChapterSummary) -> some View {
+        let open = expanded == item.id
+        return VStack(alignment:.leading,spacing:10) {
+            Button { expanded = open ? nil : item.id } label: {
+                HStack(spacing:10) {
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(item.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier:"fr_FR"))))
+                            .font(.caption).foregroundStyle(palette.muted)
+                        Text(item.rangeLabel).font(.subheadline.bold()).lineLimit(open ? nil : 1)
+                        Text(item.pageCount + " · " + item.errorCount).font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Spacer(minLength:0)
+                    VStack(alignment:.trailing,spacing:5) {
+                        Text(item.rate).font(.headline)
+                        Text(item.average + " / page").font(.caption).foregroundStyle(palette.muted)
+                    }.monospacedDigit().fixedSize()
+                    if !item.errors.isEmpty {
+                        Image(systemName:open ? "chevron.up" : "chevron.down").font(.caption)
+                    } else {
+                        Image(systemName:item.score == nil ? "minus" : "checkmark").font(.caption)
+                    }
+                }.contentShape(Rectangle())
+            }.disabled(item.errors.isEmpty)
+            if open { details(item.errors) }
+        }.padding(14).lafzyaCard(palette,radius:16)
+    }
+
+    private func details(_ items:[ReviewItem], dated:Bool = false) -> some View {
+        ForEach(items) { item in
+            let p = item.position
+            Divider()
+            HStack {
+                VStack(alignment:.leading,spacing:3) {
+                    Text("Verset \(p.verse) · \(item.kind.title)").font(.subheadline.weight(.medium))
+                    if dated { Text(item.date.formatted(date:.abbreviated,time:.shortened)).font(.caption) }
+                    if let note = item.vowelDetail { Text(note).font(.caption) }
+                }
+                Spacer()
+                if item.kind != .skipped && item.kind != .foreign, let book, book.contains(p) {
+                    Text(book.verse(p.verse).words[p.index].arabic).font(.custom(Typeface.hafs,fixedSize:26))
+                        .foregroundStyle(palette.berry)
+                }
+            }
+        }
+    }
+}
+
+private struct ChapterTrend: View {
+    let sessions: [ChapterSummary]
+    let palette: Palette
+    @State private var accuracy = false
+    @State private var selection: Int?
+    private func value(_ session:ChapterSummary) -> Double {
+        guard let score = session.score else { return 0 }
+        return accuracy ? score.precisionPercent : score.errorsPerPage
+    }
+
+    var body: some View {
+        let index = min(max(selection ?? sessions.count-1,0),sessions.count-1)
+        let item = sessions[index]
+        VStack(alignment:.leading,spacing:12) {
+            Text("Évolution").font(.headline)
+            Picker("Indicateur",selection:$accuracy) {
+                Text("Erreurs / page").tag(false)
+                Text("Précision").tag(true)
+            }.pickerStyle(.segmented)
+            HStack {
+                Text(item.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier:"fr_FR"))))
+                Spacer()
+                Text(accuracy ? item.rate : item.average + " / page").bold().foregroundStyle(palette.berry)
+            }.font(.subheadline).monospacedDigit()
+            Chart {
+                ForEach(sessions.indices,id:\.self) { i in
+                    LineMark(x:.value("Séance",i),y:.value("Résultat",value(sessions[i])))
+                        .foregroundStyle(palette.berry).lineStyle(StrokeStyle(lineWidth:2))
+                    PointMark(x:.value("Séance",i),y:.value("Résultat",value(sessions[i])))
+                        .foregroundStyle(palette.berry).symbolSize(i == index ? 70 : 14)
+                }
+                RuleMark(x:.value("Sélection",index)).foregroundStyle(palette.berry.opacity(0.25))
+            }
+            .chartXAxis(.hidden)
+            .chartXScale(domain:0...max(1,sessions.count-1),range:.plotDimension(startPadding:6,endPadding:6))
+            .chartYScale(domain:0.0...(accuracy ? 100.0 : max(1.0,ceil(sessions.map(value).max() ?? 1))))
+            .chartYAxis { AxisMarks(position:.leading,values:.automatic(desiredCount:4)) }
+            .chartXSelection(value:$selection)
+            .frame(height:138)
+            HStack {
+                Text("Séance \(index+1) sur \(sessions.count)")
+                Spacer()
+                Text(item.rangeLabel).lineLimit(1)
+            }.font(.caption).foregroundStyle(palette.muted)
+        }.padding(16).lafzyaCard(palette)
+    }
+}
 
 struct DockAction: View {
     let title: String

@@ -16,7 +16,7 @@ Pour reconstruire depuis la racine, exécuter au préalable le générateur du 1
 
 ## Pages imprimées du 1405H
 
-Le projet embarque une copie identique du fichier personnel `Moushaf_1405_QPC_V1_KOReader_uniforme.pdf` sous le nom `Bayan/Corpus/Moushaf1405.pdf`. Son empreinte SHA-256 est `8d7d9549fea80726d2183183364515970637875bbf91b598365579d72db5413e`. La fidélité de la mise en page s’entend par rapport à cette reconstruction vectorielle. Le fichier 1441H reste indépendant.
+Le projet embarque une copie identique du fichier personnel `Moushaf_1405_QPC_V1_KOReader_uniforme.pdf` sous le nom `Lafzya/Corpus/Moushaf1405.pdf`. Son empreinte SHA-256 est `8d7d9549fea80726d2183183364515970637875bbf91b598365579d72db5413e`. La fidélité de la mise en page s’entend par rapport à cette reconstruction vectorielle. Le fichier 1441H reste indépendant.
 
 Les coordonnées proviennent du PDF. Elles sont vérifiées avec la [disposition KFGQPC V1](https://qul.tarteel.ai/resources/mushaf-layout/kfgqpc-v1-layout-1405h-print) et les [glyphes mot à mot](https://qul.tarteel.ai/resources/quran-script/qpc-v1-glyphs-word-by-word) de QUL, obtenus via le [miroir](https://github.com/awabelmahi/quran-data-collection/tree/23c24b97198a53be8b374c4d2a9e10ee5044fb8a). Le générateur vérifie chaque ligne de droite à gauche, en regroupant les glyphes appartenant à un même mot. Les 6 236 médaillons de verset sont contrôlés, puis exclus des zones de traduction.
 
@@ -65,7 +65,7 @@ Les fichiers sources sont mis en cache dans `.cache`. Les empreintes SHA-256 son
 ## Suivi vocal sur l’appareil
 
 - [Tilawa 2.4.0](https://github.com/yazinsai/tilawa/tree/v2.4.0/packages/tilawa-swift), SDK Swift sous licence MIT, avec ONNX Runtime 1.24.3. Les références du code et du modèle sont figées dans le projet.
-- [Tilawa (tilawa.dev)](https://tilawa.dev/), modèle V3 Lite `tilawa-v3-lite-c16-l256-int8@1` distribué sans modification sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Fiche et sources d’entraînement](https://github.com/yazinsai/tilawa/blob/v2.4.0/docs/model-card.md). [Attributions intégrées](Bayan/Corpus/Voice/Credits.txt).
+- [Tilawa (tilawa.dev)](https://tilawa.dev/), modèle V3 Lite `tilawa-v3-lite-c16-l256-int8@1` distribué sans modification sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Fiche et sources d’entraînement](https://github.com/yazinsai/tilawa/blob/v2.4.0/docs/model-card.md). [Attributions intégrées](Lafzya/Corpus/Voice/Credits.txt).
 - [Référence phonétique v3](https://github.com/yazinsai/tilawa/blob/v2.4.0/packages/tilawa-core/assets/ref-v3.json) fournie telle quelle par Tilawa, texte de [Tanzil](https://tanzil.net/). Les références de mots du moteur commencent à 1. Les mots 3 et 4 de 37:130 correspondent à une seule zone tactile dans cette édition.
 - Essais de recherche libre sur les enregistrements de [Quran.com](https://api.quran.com/api/v4/verses/by_key/71:7?audio=7) et [EveryAyah](https://everyayah.com/data/). Les extraits d’essai ne sont pas inclus dans l’application.
 

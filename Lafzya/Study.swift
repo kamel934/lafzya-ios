@@ -142,6 +142,7 @@ enum Reveal { case word, verse }
     var completedHidden: Set<Int> { attempt.maskedComplete }
 
     struct SessionMetrics {
+        var pages: Double = 0
         let errorsPerPage: Double
         let correct: Int
         let evaluated: Int
@@ -159,9 +160,24 @@ enum Reveal { case word, verse }
     // Une page partielle pèse sa fraction de mots évalués. Plusieurs fautes
     // peuvent concerner un mot, mais il ne perd qu'une fois son crédit.
     func sessionMetrics(in atlas: Mushaf) -> SessionMetrics? {
-        guard let errors = visibleSessionErrors else { return nil }
+        guard visibleSessionErrors != nil else { return nil }
+        return Self.measure(in:atlas,spoken:attempt.spoken,issues:Array(attempt.errors.values))
+    }
+
+    func liveSummary(for chapter:Int, in atlas:Mushaf) -> ChapterSummary? {
+        guard visibleSessionErrors != nil else { return nil }
+        return ChapterLog(chapter:chapter,attempt:attempt).summary(in:atlas,issues:attempt.errors)
+    }
+
+    func chapterHistory(_ chapter:Int, in atlas:Mushaf) -> [ChapterSummary] {
+        let issues = Dictionary(history.filter { $0.position.chapter == chapter }.map { ($0.id,$0) },
+                                uniquingKeysWith: { first,_ in first })
+        return reviews.logs(for:chapter).compactMap { $0.summary(in:atlas,issues:issues) }
+    }
+
+    static func measure(in atlas:Mushaf, spoken:Set<Position>, issues:[ReviewItem]) -> SessionMetrics? {
         var failed = Set<Position>()
-        for issue in attempt.errors.values {
+        for issue in issues {
             let p = issue.position
             if issue.kind == .skipped {
                 var i = 0
@@ -175,7 +191,7 @@ enum Reveal { case word, verse }
         }
         var counts: [Int:Int] = [:]
         var total = 0, correct = 0
-        for p in attempt.spoken.union(failed) where p.verse > 0 {
+        for p in spoken.union(failed) where p.verse > 0 {
             guard let page = atlas.page(of:p) else { continue }
             counts[page-1, default:0] += 1
             total += 1
@@ -183,7 +199,7 @@ enum Reveal { case word, verse }
         }
         guard total > 0 else { return nil }
         let pages = counts.reduce(0.0) { $0 + Double($1.value) / Double(max(1,atlas.verseWordCounts[$1.key])) }
-        return SessionMetrics(errorsPerPage:Double(errors)/pages, correct:correct, evaluated:total)
+        return SessionMetrics(pages:pages, errorsPerPage:Double(issues.count)/pages, correct:correct, evaluated:total)
     }
 
     var visibleSessionErrors: Int? {
@@ -334,6 +350,8 @@ enum Reveal { case word, verse }
         inSession = true
         course.refresh(known:memorized,weak:Set(unresolved.map { $0.position.key }))
         self.temporary = temporary
+        attempt.started = Date()
+        attempt.evaluated = checks
         self.exam = exam
         attempt.exam = exam
         if exam { maskFromWord(p) }

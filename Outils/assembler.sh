@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-pdf=Bayan/Corpus/Moushaf1421.pdf
+pdf=Lafzya/Corpus/Moushaf1421.pdf
 tmp=$(mktemp "$pdf.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cat Ressources/Moushaf1421.01 Ressources/Moushaf1421.02 > "$tmp"

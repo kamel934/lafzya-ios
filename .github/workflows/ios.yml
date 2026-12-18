@@ -32,7 +32,7 @@ jobs:
         run: sh Outils/assembler.sh
       - name: Vérifier les ressources et Xcode
         run: |
-          echo '08eaf9325ac8f476d007f236756baae3f5b08bb8e81aa6a6617000c14e150996  Bayan/Corpus/Moushaf1421.pdf' | shasum -a 256 -c -
+          echo '08eaf9325ac8f476d007f236756baae3f5b08bb8e81aa6a6617000c14e150996  Lafzya/Corpus/Moushaf1421.pdf' | shasum -a 256 -c -
           xcodebuild -version
           xcrun swift --version
       - name: Compiler et tester

@@ -11,6 +11,7 @@ import AVFAudio
     @State private var lensOpen = false
     @AppStorage("welcomeCompleted") private var welcomeCompleted = false
     @State private var editingAudio = false
+    @State private var historyChapter: Chapter?
     @State private var safeInsets = EdgeInsets()
     @State private var choices = false
     @State private var selectedMode: ReaderMode?
@@ -19,7 +20,8 @@ import AVFAudio
     @AppStorage("showErrorMarks") private var showErrors = true
     private var chromeAnimation: Animation? { reduceMotion ? nil : .easeOut(duration:0.13) }
     private var canRead: Bool {
-        scenePhase == .active && welcomeCompleted && !editingAudio && reader.panel == nil && !reader.study.masked && !reader.study.exam
+        scenePhase == .active && welcomeCompleted && !editingAudio && historyChapter == nil &&
+        reader.panel == nil && !reader.study.masked && !reader.study.exam
     }
     private var translating: Bool {
         reader.showsTranslation(manual:lensOpen, playback:speaker.active, microphone:voice.state)
@@ -137,6 +139,15 @@ import AVFAudio
                 }
             }
         }
+        .accessibilityHidden(historyChapter != nil)
+        .allowsHitTesting(historyChapter == nil)
+        .overlay {
+            if let chapter = historyChapter {
+                ChapterHistory(reader:reader,chapter:chapter,voice:voice) {
+                    historyChapter = nil
+                }
+            }
+        }
         .tint(palette.accent)
         .task(id: canRead) {
             guard canRead else { reader.readLog.pause(); return }
@@ -214,6 +225,7 @@ import AVFAudio
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
                 }
                 voice.simulateLock()
+                if args.contains("-HistoriqueSourate") { historyChapter = reader.reading.chapter }
             } else if !args.contains("-Tourner") {
                 reader.select(reader.position, focusWord:true)
                 lensOpen = true
@@ -274,7 +286,8 @@ import AVFAudio
 
     private var dock: some View {
         ReaderDock(reader:reader, voice:voice, speaker:speaker, lensOpen:$lensOpen,
-                   showErrors:$showErrors, mode:mode, choices:$choices, selectedMode:$selectedMode, focusedWord:focusedWord, translating:translating, settings:$editingAudio)
+                   showErrors:$showErrors, mode:mode, choices:$choices, selectedMode:$selectedMode, focusedWord:focusedWord, translating:translating, settings:$editingAudio,
+                   openHistory:{ historyChapter = reader.reading.chapter })
             .onChange(of:speaker.playhead) { _, head in
                 guard let head, speaker.active else { return }
                 let fallback = Position(chapter:head.chapter,verse:head.verse,index:0)

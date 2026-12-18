@@ -19,8 +19,8 @@ jobs:
         run: sh Outils/assembler.sh
       - name: Compiler Lafzya en Release pour iPhone
         run: |
-          echo '08eaf9325ac8f476d007f236756baae3f5b08bb8e81aa6a6617000c14e150996  Bayan/Corpus/Moushaf1421.pdf' | shasum -a 256 -c -
-          xcodebuild -project Bayan.xcodeproj -scheme Bayan -configuration Release \
+          echo '08eaf9325ac8f476d007f236756baae3f5b08bb8e81aa6a6617000c14e150996  Lafzya/Corpus/Moushaf1421.pdf' | shasum -a 256 -c -
+          xcodebuild -project Lafzya.xcodeproj -scheme Lafzya -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Contrôler et empaqueter le binaire arm64

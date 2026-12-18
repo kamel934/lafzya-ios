@@ -99,6 +99,8 @@ enum Grade: Int, Codable, CaseIterable {
 }
 
 struct Attempt {
+    var started = Date()
+    var evaluated = true
     var spoken: Set<Position> = []
     var hints: [Position:Int] = [:]
     var completed: Set<Int> = []
@@ -106,6 +108,59 @@ struct Attempt {
     var masked: Set<Position> = []
     var errors: [String:ReviewItem] = [:]
     var exam = false
+}
+
+// Une séance qui traverse une limite de sourate donne un relevé par sourate.
+// Les positions compactes permettent de recalculer la note après une suppression.
+struct ChapterLog: Codable, Identifiable {
+    let id: UUID
+    let chapter: Int
+    let date: Date
+    let spoken: [Int]
+    let issueIDs: [String]
+    let evaluated: Bool
+
+    init(chapter: Int, attempt: Attempt) {
+        id = UUID()
+        self.chapter = chapter
+        date = attempt.started
+        evaluated = attempt.evaluated
+        spoken = attempt.spoken.filter { $0.chapter == chapter && $0.verse > 0 }
+            .map { $0.verse * 1000 + $0.index }.sorted()
+        issueIDs = attempt.errors.values.filter { $0.position.chapter == chapter && $0.position.verse > 0 }
+            .sorted { $0.position.order < $1.position.order }.map(\.id)
+    }
+
+    func summary(in atlas: Mushaf, issues: [String:ReviewItem]) -> ChapterSummary? {
+        let words = Set(spoken.map { Position(chapter:chapter,verse:$0 / 1000,index:$0 % 1000) })
+        let errors = issueIDs.compactMap { issues[$0] }
+        let numbers = Set(words.map(\.verse) + errors.map { $0.position.verse }).sorted()
+        guard !numbers.isEmpty else { return nil }
+        let metrics = Study.measure(in:atlas,spoken:words,issues:errors)
+        return ChapterSummary(id:id,date:date,verses:numbers,errors:errors,
+                              pages:metrics?.pages ?? 0,score:evaluated ? metrics : nil)
+    }
+}
+
+struct ChapterSummary: Identifiable {
+    let id: UUID
+    let date: Date
+    let verses: [Int]
+    let errors: [ReviewItem]
+    let pages: Double
+    let score: Study.SessionMetrics?
+
+    var rangeLabel: String {
+        var groups: [String] = []
+        var i = 0
+        while i < verses.count {
+            let first = verses[i]
+            while i + 1 < verses.count && verses[i+1] == verses[i] + 1 { i += 1 }
+            groups.append(first == verses[i] ? "\(first)" : "\(first)–\(verses[i])")
+            i += 1
+        }
+        return (verses.count == 1 ? "Verset " : "Versets ") + groups.joined(separator:", ")
+    }
 }
 
 struct Report: Codable {
@@ -132,6 +187,7 @@ struct ObservationPoint: Codable {
         var cards: [Int:Card] = [:]
         var samples: [Position:[ObservationPoint]] = [:]
         var last: Report?
+        var chapters: [Int:[ChapterLog]]?
     }
     private var data: Storage
     private let defaults: UserDefaults
@@ -139,6 +195,7 @@ struct ObservationPoint: Codable {
     private let scheduler = FSRS(parameters: .init(requestRetention: 0.90, w: FSRSDefaults.defaultWv6, enableFuzz: false))
     private(set) var saveFailed = false
     var last: Report? { data.last }
+    func logs(for chapter:Int) -> [ChapterLog] { data.chapters?[chapter] ?? [] }
     var cards: [Int:Card] { data.cards }
     func samples(_ p: Position) -> [ObservationPoint] { data.samples[p] ?? [] }
 
@@ -170,6 +227,12 @@ struct ObservationPoint: Codable {
     func finish(_ attempt: Attempt, known: Set<Int>, now: Date = Date()) -> Bool {
         let errors = attempt.errors.values.sorted { $0.position.order < $1.position.order }
         guard !attempt.spoken.isEmpty || !errors.isEmpty else { return false }
+        let touched = Set(attempt.spoken.filter { $0.verse > 0 }.map(\.chapter)
+                          + errors.filter { $0.position.verse > 0 }.map { $0.position.chapter })
+        if data.chapters == nil { data.chapters = [:] }
+        for chapter in touched {
+            data.chapters?[chapter,default:[]].append(ChapterLog(chapter:chapter,attempt:attempt))
+        }
         let mistakes = Dictionary(grouping: errors.filter { !$0.kind.vocalization }, by: \.position)
         let points = attempt.masked.union(attempt.hints.keys)
         var grades: [Int:Grade] = [:]

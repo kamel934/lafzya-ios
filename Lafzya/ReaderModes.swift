@@ -13,6 +13,7 @@ struct ReaderDock: View {
     let translating: Bool
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
     @Binding var settings: Bool
+    let openHistory: () -> Void
     @State private var sessionTranslation: Bool?
     @State private var draftReciter = ""
     @State private var draftFirst = 1
@@ -121,30 +122,21 @@ struct ReaderDock: View {
         if reader.study.exam {
             Spacer(minLength:0)
         } else {
-            let badge = recitingWithTranslation ? reader.study.visibleSessionErrors : nil
             Button { showErrors.toggle() } label: {
                 tool("highlighter",active:showErrors)
-                    .overlay(alignment:.topTrailing) {
-                        if let badge {
-                            Text(String(badge))
-                                .font(.system(size:11,weight:.bold,design:.rounded)).monospacedDigit()
-                                .foregroundStyle(badge > 0 ? palette.paper : palette.muted)
-                                .padding(.horizontal,4).frame(minWidth:17,minHeight:17)
-                                .background(badge > 0 ? palette.berry : palette.panel,in:Capsule())
-                                .overlay(Capsule().stroke(palette.paper,lineWidth:1.5))
-                                .fixedSize().offset(x:2,y:-2)
-                        }
-                    }
             }
             .accessibilityLabel("Colorer les erreurs dans le texte")
-            .accessibilityValue((showErrors ? "Activé" : "Désactivé") +
-                (badge.map { ", \($0) " + ($0 > 1 ? "erreurs" : "erreur") + " dans cette séance" } ?? ""))
+            .accessibilityValue(showErrors ? "Activé" : "Désactivé")
+            if !voice.active {
+                Button(action:openHistory) { tool("chart.xyaxis.line") }
+                    .accessibilityLabel("Historique de la sourate \(reader.reading.chapter.name)")
+            }
 
             if reader.study.masked {
                 Spacer(minLength:0)
                 RevealBar(reader:reader)
             } else if recitingWithTranslation {
-                if let badge { counters(badge,compact:true) }
+                if let count = reader.study.visibleSessionErrors { counters(count,compact:true) }
                 Spacer(minLength:0)
                 sessionTimer(compact:true)
             } else {
@@ -180,8 +172,15 @@ struct ReaderDock: View {
         } ?? "–"
         let accuracy = metrics.map { $0.precisionPercent.formatted(format) + " %" } ?? "– %"
         let total = "\(count) " + (count > 1 ? "erreurs" : "erreur")
-        return HStack(spacing:6) {
-            if !compact {
+        return Button(action:openHistory) {
+          HStack(spacing:compact ? 3 : 6) {
+            if compact {
+                Text(String(count))
+                    .foregroundStyle(count > 0 ? palette.paper : palette.accent)
+                    .padding(.horizontal,5).frame(minWidth:24,minHeight:25)
+                    .background(count > 0 ? palette.berry : palette.panel,in:Capsule())
+                    .fixedSize()
+            } else {
                 ViewThatFits(in:.horizontal) {
                     Label(total,systemImage:"exclamationmark.circle").fixedSize()
                     Text(total).fixedSize()
@@ -210,7 +209,11 @@ struct ReaderDock: View {
             }
             .accessibilityElement(children:.ignore)
             .accessibilityLabel(metrics == nil ? "En attente de récitation" : "\(average) erreurs par page, \(accuracy) de mots corrects")
+          }
+          .frame(minHeight:44).contentShape(Rectangle())
         }
+        .accessibilityLabel("Historique de la sourate \(reader.reading.chapter.name)")
+        .accessibilityValue(metrics == nil ? total : "\(total), \(average) erreurs par page, \(accuracy) de mots corrects")
         .font(.system(size:compact ? 13 : 14,weight:.semibold,design:.rounded)).monospacedDigit()
         .lineLimit(1).minimumScaleFactor(0.78)
     }
