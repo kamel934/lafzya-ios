@@ -652,7 +652,7 @@ struct CalendarSection: View {
 
 enum WidgetSync {
     static func send(_ reader: Reader) {
-        let group = "group.fr.bayan.lecture"
+        let group = "group.fr.lafzya.lecture"
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil,
               let db = UserDefaults(suiteName:group) else { return }
         reader.refreshCourse()

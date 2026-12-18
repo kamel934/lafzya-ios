@@ -23,7 +23,7 @@ struct SnapshotProvider: TimelineProvider {
         completion(Timeline(entries: [snapshot()], policy: .after(min(now.addingTimeInterval(1800),midnight))))
     }
     private func snapshot() -> ReadingSnapshot {
-        let group = "group.fr.bayan.lecture"
+        let group = "group.fr.lafzya.lecture"
         let now = Date()
         let hasGroup = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
         let db = hasGroup ? UserDefaults(suiteName: group) : nil
