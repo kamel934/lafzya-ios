@@ -321,8 +321,11 @@ import AVFAudio
             Button { reader.toggleBookmark() } label: {
                 Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
                     .foregroundStyle(reader.bookmarkHere == nil ? palette.accent : palette.berry)
+                    .contentTransition(.opacity)
+                    .animation(chromeAnimation,value:reader.bookmarkHere != nil)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .buttonStyle(ReaderControlStyle())
             .accessibilityLabel(reader.bookmarkHere == nil ? "Ajouter un marque-page" : "Retirer le marque-page")
         }
         .font(.system(size: 18, weight: .medium))

@@ -1,5 +1,29 @@
 import SwiftUI
 
+private struct ReaderPressFeedback: ViewModifier {
+    let pressed: Bool
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed && !reduced ? scale : 1)
+            .opacity(pressed && reduced ? 0.78 : 1)
+            .animation(reduced ? nil : .easeOut(duration:pressed ? 0.075 : 0.13),value:pressed)
+    }
+}
+
+struct ReaderControlStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(ReaderPressFeedback(pressed:configuration.isPressed,scale:0.96))
+            .opacity(enabled ? 1 : 0.4)
+            .contentShape(Rectangle())
+    }
+}
+
 struct ReaderDock: View {
     let reader: Reader
     let voice: RecitationController
@@ -14,6 +38,7 @@ struct ReaderDock: View {
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
     @Binding var settings: Bool
     let openHistory: () -> Void
+    @GestureState private var primaryPressed = false
     @State private var sessionTranslation: Bool?
     @State private var draftReciter = ""
     @State private var draftFirst = 1
@@ -49,7 +74,7 @@ struct ReaderDock: View {
             }
             .padding(.horizontal,12).frame(height:48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReaderControlStyle())
         .foregroundStyle(palette.accent)
         .background(palette.paper.ignoresSafeArea(edges:.bottom))
         .overlay(alignment:.top) { Divider().padding(.horizontal,16) }
@@ -227,6 +252,7 @@ struct ReaderDock: View {
             .background(active ? palette.selection : palette.paper,in:Circle())
             .overlay(Circle().stroke(palette.rule,lineWidth:0.7))
             .shadow(color:.black.opacity(0.05),radius:3,y:2)
+            .animation(reduced ? nil : .easeOut(duration:0.12),value:active)
             .frame(width:44,height:44).contentShape(Rectangle())
     }
 
@@ -251,21 +277,33 @@ struct ReaderDock: View {
     private var primary: some View {
         Image(systemName:running ? "stop.fill" : mode.symbol)
             .font(.system(size:21,weight:.semibold)).foregroundStyle(Palette.mulberry)
+            .contentTransition(.opacity)
+            .animation(reduced ? nil : .easeOut(duration:0.13),value:running)
             .frame(width:46,height:46).background(Palette.sunrise,in:Circle())
             .shadow(color:Palette.guava.opacity(0.26),radius:6,y:3)
+            .modifier(ReaderPressFeedback(pressed:primaryPressed && !choices,scale:0.93))
             .frame(width:64,height:48).contentShape(Rectangle())
             .gesture(LongPressGesture(minimumDuration:0.38).exclusively(before:TapGesture()).onEnded { value in
                 switch value {
-                case .first: if !running { withAnimation(.easeOut(duration:0.14)) { choices = true } }
+                case .first: showModes()
                 case .second: activate()
                 }
+            })
+            // Le contact pilote uniquement le dessin. Le geste exclusif décide de l’action.
+            .simultaneousGesture(DragGesture(minimumDistance:0).updating($primaryPressed) { _, pressed, _ in
+                pressed = true
             })
             .sensoryFeedback(.impact(weight:.light),trigger:choices) { _, opened in opened }
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(running ? "Arrêter" : mode.rawValue)
             .accessibilityHint("Appui long pour choisir le mode")
             .accessibilityAction { activate() }
-            .accessibilityAction(named:"Mode de lecture") { if !running { choices = true } }
+            .accessibilityAction(named:"Mode de lecture") { showModes() }
+    }
+
+    private func showModes() {
+        guard !running else { return }
+        withAnimation(reduced ? nil : .easeOut(duration:0.14)) { choices = true }
     }
 
     private func activate() {
@@ -405,7 +443,7 @@ struct ModeChoices: View {
                 }.accessibilityLabel("Fermer")
             }.padding(.trailing,20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReaderControlStyle())
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { choose(nil) }
     }
