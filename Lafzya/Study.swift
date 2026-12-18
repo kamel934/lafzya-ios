@@ -1,6 +1,20 @@
 import Foundation
 import Observation
 
+// Suivre la valeur affichée au dixième, y compris pour la moyenne des séances.
+enum PrecisionBand {
+    case standard, orange, red
+
+    init(_ percent: Double?) {
+        guard let percent, percent.isFinite else { self = .standard; return }
+        switch (percent * 10).rounded() {
+        case 980...: self = .standard
+        case 900...: self = .orange
+        default: self = .red
+        }
+    }
+}
+
 struct Echo: Codable, Identifiable {
     let chapter, verse: Int
     let left, right: [Int]

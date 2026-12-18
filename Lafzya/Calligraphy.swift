@@ -20,6 +20,15 @@ struct Palette {
     static let mulberry = Color(uiColor: UIColor(rgb: 0x36122B))
     static let apricot = Color(uiColor: UIColor(rgb: 0xFFBD70))
     static let guava = Color(uiColor: UIColor(rgb: 0xFF5764))
+
+    func precisionColor(_ percent: Double?) -> Color {
+        switch PrecisionBand(percent) {
+        case .standard: return accent
+        case .orange: return Color(uiColor: UIColor(rgb: night ? 0xFF984A : 0xA94B00))
+        case .red: return Color(uiColor: UIColor(rgb: night ? 0xFF777D : 0xBD2135))
+        }
+    }
+
     static var sunrise: LinearGradient {
         LinearGradient(colors: [apricot, Color(uiColor: UIColor(rgb: 0xFF804E)), guava],
                        startPoint: .topTrailing, endPoint: .bottomLeading)

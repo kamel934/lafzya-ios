@@ -172,6 +172,7 @@ struct ChapterHistory: View {
                         .stroke(palette.berry,style:StrokeStyle(lineWidth:6,lineCap:.round))
                         .rotationEffect(.degrees(-90))
                     Text(item.rate).font(.system(.body,design:.rounded).bold()).monospacedDigit()
+                        .foregroundStyle(palette.precisionColor(item.score?.precisionPercent))
                         .lineLimit(1).minimumScaleFactor(0.7).padding(5)
                 }.frame(width:80,height:80).accessibilityLabel("Précision \(item.rate)")
             }
@@ -202,6 +203,7 @@ struct ChapterHistory: View {
                     Spacer(minLength:0)
                     VStack(alignment:.trailing,spacing:5) {
                         Text(item.rate).font(.headline)
+                            .foregroundStyle(palette.precisionColor(item.score?.precisionPercent))
                         Text(item.average + " / page").font(.caption).foregroundStyle(palette.muted)
                     }.monospacedDigit().fixedSize()
                     if !item.errors.isEmpty {
@@ -275,14 +277,15 @@ private struct ChapterTrend: View {
                         .font(.caption).foregroundStyle(palette.muted)
                     Spacer()
                     Text(accuracy ? item.session.rate : item.session.average + " / page")
-                        .font(.subheadline.bold()).foregroundStyle(palette.berry)
+                        .font(.subheadline.bold()).foregroundStyle(accuracy ? palette.precisionColor(item.value) : palette.berry)
                 }.monospacedDigit()
                 graph(series,selected:item)
                 HStack {
                     if let average = item.average {
                         RoundedRectangle(cornerRadius:1).fill(amber).frame(width:14,height:3)
                         Text("Moy. 5 séances")
-                        Text(chapterNumber(average) + (accuracy ? " %" : " / page")).bold().foregroundStyle(amber)
+                        Text(chapterNumber(average) + (accuracy ? " %" : " / page")).bold()
+                            .foregroundStyle(accuracy ? palette.precisionColor(average) : amber)
                     } else {
                         Text("Séance \(item.index+1) sur \(series.count)")
                     }

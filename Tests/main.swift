@@ -1233,3 +1233,13 @@ do {
     precondition(TrendPoint.series(sample,period:.all,accuracy:true,now:day(500)).count == 8)
     print("OK — rappel FSRS, maîtrise, pauses, séance stable, reprise, cycle, jours de repos et courbe sur cinq séances")
 }
+
+do {
+    precondition(PrecisionBand(nil) == .standard)
+    precondition(PrecisionBand(99) == .standard && PrecisionBand(98) == .standard)
+    precondition(PrecisionBand(97.9) == .orange && PrecisionBand(95) == .orange)
+    precondition(PrecisionBand(90) == .orange && PrecisionBand(89.9) == .red)
+    precondition(PrecisionBand(85) == .red && PrecisionBand(0) == .red)
+    precondition(PrecisionBand(89.96) == .orange && PrecisionBand(97.96) == .standard)
+    print("OK — couleurs de précision et seuils après arrondi")
+}

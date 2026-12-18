@@ -171,6 +171,7 @@ struct ReaderDock: View {
                 value.errorsPerPage.formatted(format)
         } ?? "–"
         let accuracy = metrics.map { $0.precisionPercent.formatted(format) + " %" } ?? "– %"
+        let scoreColor = palette.precisionColor(metrics?.precisionPercent)
         let total = "\(count) " + (count > 1 ? "erreurs" : "erreur")
         return Button(action:openHistory) {
           HStack(spacing:compact ? 3 : 6) {
@@ -195,13 +196,13 @@ struct ReaderDock: View {
                 HStack(spacing:6) {
                     Text(average + " / page")
                     Rectangle().fill(palette.muted.opacity(0.3)).frame(width:1,height:14)
-                    Text(accuracy)
+                    Text(accuracy).foregroundStyle(scoreColor)
                 }
                 .padding(.horizontal,compact ? 8 : 10).frame(height:29).fixedSize()
                 .background(palette.accent.opacity(0.065),in:Capsule())
                 VStack(spacing:1) {
                     Text(average + " / page")
-                    Text(accuracy)
+                    Text(accuracy).foregroundStyle(scoreColor)
                 }
                 .font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit()
                 .padding(.horizontal,4).frame(height:36)
