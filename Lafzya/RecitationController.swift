@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 import Tilawa
-import AudioToolbox
+import AVFAudio
+import UIKit
 
 @MainActor @Observable
 final class RecitationController {
@@ -23,11 +24,21 @@ final class RecitationController {
     private var arrived = false
     private(set) var finishedRange = false
     private(set) var startedAt = Date()
-    private var lastSound = Date.distantPast
-    private func signal(_ study: Study) {
-        guard study.checks, !study.exam, study.feedback != .silent, Date().timeIntervalSince(lastSound) > 0.8 else { return }
-        lastSound = Date()
-        AudioServicesPlaySystemSound(1053)
+    @ObservationIgnored private var alertPlayer: AVAudioPlayer?
+    private var lastSignal = -Double.infinity
+    private func signal(_ reader: Reader, after prior:String?) {
+        let study = reader.study
+        guard state != .stopping, !reader.quiz.running, study.visibleSessionErrors != nil,
+              study.feedback.vibrates, let issue = study.latest, prior != issue.id else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSignal >= 0.65 else { return }
+        lastSignal = now
+        let whole = issue.kind == .skipped || issue.kind == .foreign
+        UIImpactFeedbackGenerator(style:whole ? .medium : .light).impactOccurred()
+        if study.feedback.sounds {
+            alertPlayer?.currentTime = 0
+            alertPlayer?.play()
+        }
     }
     private var lastLocked: Position?
     private var lastBook: Reading?
@@ -106,6 +117,7 @@ final class RecitationController {
 
     func resume(_ study: Study) {
         study.clearNotice()
+        study.resetVoiceTiming()
         paused = false
     }
 
@@ -122,6 +134,7 @@ final class RecitationController {
         drill = guided
         order = PassageOrder()
         startedAt = Date()
+        lastSignal = -.infinity
         finishedRange = false
         paused = false
         arrived = false
@@ -159,6 +172,10 @@ final class RecitationController {
                     let events = live.events
                     mic = try await LocalMicrophone.open(live, capture: !temporary && reader.learning.keepAudio)
                     capture = mic
+                    if !testing && !reader.study.exam && reader.study.feedback.sounds {
+                        alertPlayer = try? AVAudioPlayer(data:RecitationTone.wave)
+                        alertPlayer?.prepareToPlay()
+                    }
                     startClock(reader)
                     try Task.checkCancellation()
                     state = .searching
@@ -209,6 +226,7 @@ final class RecitationController {
             timeout = nil
             deadline = nil
             state = .stopping
+            alertPlayer = nil
             let final: [TilawaEvent]?
             if let mic { final = try? await mic.stop() }
             else { final = try? await session?.end() }
@@ -252,7 +270,7 @@ final class RecitationController {
                 reader.study.sessionErrors.contains(where:{ $0.kind == .skipped && $0.position.key == p.key }) { return }
             let prior = reader.study.latest?.id
             reader.study.check(id: issue.id, state: issue.state.rawValue, at: p, kind: kind, detail: detail)
-            if kind == .skipped && prior != reader.study.latest?.id && issue.state == .confirmed { signal(reader.study) }
+            if issue.state == .confirmed { signal(reader,after:prior) }
             let clipID = reader.study.eventID(issue.id)
             if issue.state == .confirmed, reader.learning.keepAudio,
                reader.study.history.first?.id == clipID {
@@ -272,11 +290,12 @@ final class RecitationController {
             }
             var first = locate(hit.span.start)
             let current = lastLocked.map { _ in lastBook ?? reader.reading } ?? reader.reading
+            let prior = reader.study.latest?.id
             switch order.inspect(last:lastLocked,next:next,start:first,book:current) {
             case .wait: return
             case .foreign(let expected):
                 reader.study.check(id:UUID().uuidString,state:"confirmed",at:expected,kind:.foreign)
-                signal(reader.study)
+                signal(reader,after:prior)
                 return
             case .skip(let skipped):
                 for v in skipped {
@@ -285,7 +304,7 @@ final class RecitationController {
                         reader.study.check(id:"jump-\(p.key)",state:"confirmed",at:p,kind:.skipped)
                     }
                 }
-                signal(reader.study)
+                signal(reader,after:prior)
                 if first?.key != next.key { first = next }
             case .accept: break
             }

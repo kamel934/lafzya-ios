@@ -1152,3 +1152,84 @@ do {
     precondition(previous.logs(for:111).isEmpty && previous.last != nil)
     print("OK — historique par sourate, précision, corrections, anciennes données et séances temporaires")
 }
+
+do {
+    let store = "Lafzya-Recall-\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName:store)!
+    defer { prefs.removePersistentDomain(forName:store) }
+    let learner = try Reader(corpus:corpus,defaults:prefs)
+    let study = learner.study, log = study.reviews
+    let chapter = try corpus.read(112).chapter
+    let base = Date(timeIntervalSince1970:1_750_000_000)
+    func day(_ offset:Int) -> Date { Calendar.current.date(byAdding:.day,value:offset,to:base)! }
+    let known:Set<Int> = [112001,112002,112003,112004]
+    precondition(study.feedback == .chime && Feedback.chime.sounds && Feedback.chime.vibrates)
+    precondition(!Feedback.vibration.sounds && !Feedback.silent.vibrates && !Feedback.visual.sounds)
+    precondition(log.mastery(chapter,known:known,now:base) == nil)
+    func review(_ key:Int, at date:Date, paused:Bool = false, missed:Bool = false, evaluated:Bool = true) {
+        let p = Position.first(key)
+        var a = Attempt()
+        a.started = date
+        a.evaluated = evaluated
+        a.spoken = [p]
+        a.masked = [p]
+        a.maskedComplete = [key]
+        if paused { a.pauses = [key] }
+        if missed {
+            let item = ReviewItem(id:UUID().uuidString,position:p,kind:.wrong,date:date,manual:false)
+            a.errors[item.id] = item
+        }
+        precondition(log.finish(a,known:known,now:date))
+    }
+    review(112002,at:day(-1),evaluated:false)
+    precondition(log.cards[112002] == nil)
+    review(112001,at:day(-2))
+    log.adjust(112001,.easy)
+    review(112004,at:day(-2),missed:true)
+    let low = log.recall(112004,at:base)!
+    let high = log.recall(112001,at:base)!
+    precondition(low < 0.90 && high > 0.90)
+    let mastery = log.mastery(chapter,known:known,now:base)!
+    precondition(mastery.measured == 2 && mastery.percent > 0 && mastery.percent < 100)
+    precondition(log.mastery(chapter,known:known,now:day(14))!.percent < mastery.percent)
+    precondition(Revisions(prefs).mastery(chapter,known:known,now:base)?.percent == mastery.percent)
+    var plan = Curriculum()
+    plan.period = .days
+    plan.interval = 2
+    let course = learner.course
+    course.configure(plan,corpus:corpus,known:known,weak:[],now:base)
+    precondition(course.revision.first == 112004 && !course.revision.contains(112001))
+    let assigned = course.revision
+    course.refresh(known:known,weak:[112001],now:base)
+    precondition(assigned == course.revision)
+    assigned.forEach(course.credit)
+    review(112004,at:base,missed:true)
+    course.refresh(known:known,weak:[],now:day(1))
+    precondition(course.revision.contains(112004) && Set(assigned).union(course.revision) == known)
+    precondition(Set(course.revision).count == course.revision.count)
+    plan.weekdays = [Calendar.current.component(.weekday,from:base)]
+    plan.interval = 14
+    course.configure(plan,corpus:corpus,known:known,weak:[],now:day(7))
+    let start = course.revision
+    course.refresh(known:known,weak:[],now:day(8))
+    precondition(course.revision.isEmpty && course.lesson.isEmpty)
+    course.refresh(known:known,weak:[],now:day(14))
+    precondition(course.revision.starts(with:start))
+    review(112003,at:base,paused:true)
+    precondition(log.last?.grades[112003] == .good)
+    review(112003,at:day(1),paused:true)
+    precondition(log.last?.grades[112003] == .hard && log.last?.errors.isEmpty == true)
+    review(112003,at:day(2))
+    precondition(log.last?.grades[112003] == .good)
+    let sample = (0..<8).map { i in
+        ChapterSummary(id:UUID(),date:day(i-7),verses:[1],errors:[],pages:1,
+                       score:Study.SessionMetrics(pages:1,errorsPerPage:Double(i),correct:10-i,evaluated:10))
+    }
+    let weekly = TrendPoint.series(sample,period:.week,accuracy:false,now:base)
+    precondition(weekly.count == 7 && weekly[3].average == nil && weekly[4].average == 3 && weekly.last?.average == 5)
+    let month = TrendPoint.series(sample,period:.month,accuracy:true,now:base)
+    precondition(month.count == 8 && month[4].average == 80)
+    precondition(TrendPoint.series(sample,period:.year,accuracy:true,now:day(500)).isEmpty)
+    precondition(TrendPoint.series(sample,period:.all,accuracy:true,now:day(500)).count == 8)
+    print("OK — rappel FSRS, maîtrise, pauses, séance stable, reprise, cycle, jours de repos et courbe sur cinq séances")
+}

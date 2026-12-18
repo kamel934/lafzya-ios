@@ -256,9 +256,6 @@ import AVFAudio
             }
         }
         .onDisappear { reader.readLog.pause(); speaker.stop(); voice.stop(); reader.learning.flushWords() }
-        .sensoryFeedback(.impact(weight: .light), trigger: reader.study.latest?.id) { _, value in
-            value != nil && reader.study.feedback == .vibration && !reader.study.exam
-        }
         .onChange(of: voice.active) { _, active in
             if !active { beginPending() }
         }

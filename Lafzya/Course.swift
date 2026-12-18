@@ -66,6 +66,7 @@ struct Curriculum: Codable, Equatable {
         var pendingReview = [Int]()
     }
     private let defaults: UserDefaults
+    private let reviews: Revisions?
     private var data: Record
     private(set) var keys: [Int] = []
     private(set) var lines: [Int:Set<Int>] = [:]
@@ -76,8 +77,9 @@ struct Curriculum: Codable, Equatable {
     var completed: Int { planned - lesson.count - revision.count }
     var cycleEnd: Date? { data.cycle.flatMap { settings?.end(after:$0) } }
 
-    init(defaults: UserDefaults, corpus: Corpus) {
+    init(defaults: UserDefaults, corpus: Corpus, reviews:Revisions? = nil) {
         self.defaults = defaults
+        self.reviews = reviews
         data = defaults.data(forKey:"course.v1").flatMap { try? JSONDecoder().decode(Record.self,from:$0) } ?? Record()
         rebuild(corpus)
     }
@@ -159,8 +161,18 @@ struct Curriculum: Codable, Equatable {
         data.lesson = batch(fresh,plan:plan)
         let remaining = known.subtracting(data.reviewed).subtracting(data.practiced)
         let late = Set(data.pendingReview)
-        func rank(_ k: Int) -> Int { late.contains(k) ? 0 : weak.contains(k) ? 1 : 2 }
-        let ordered = remaining.sorted { (rank($0),$0) < (rank($1),$1) }
+        // Si on attend la prochaine journée autorisée, quels versets risquent d'être oubliés ?
+        let horizon = nextDay(after:now,plan:plan)
+        let cards = reviews?.cards ?? [:]
+        var forecast = [Int:Double]()
+        for key in known where cards[key] != nil {
+            forecast[key] = reviews?.recall(key,at:horizon)
+        }
+        // Les acquis déclarés sans historique sont placés au seuil de rétention.
+        func priority(_ k:Int) -> (Int,Int,Double,Int) {
+            (late.contains(k) ? 0 : 1, weak.contains(k) ? 0 : 1, forecast[k] ?? 0.90, k)
+        }
+        let ordered = remaining.sorted { priority($0) < priority($1) }
         var date = day, days = 1
         while let end = cycleEnd {
             date = nextDay(after:date,plan:plan)
@@ -174,6 +186,21 @@ struct Curriculum: Codable, Equatable {
             if sum >= target { break }
             data.revision.append(key)
             sum += max(1,lines[key]?.count ?? 1)
+        }
+        // Une reprise ne remplace jamais un verset du tour complet. Limiter le
+        // supplément à un cinquième du volume du jour, ou un seul verset long.
+        let repeats = known.intersection(data.reviewed).subtracting(data.practiced).filter { key in
+            guard let card = cards[key], let last = card.lastReview, last < day else { return false }
+            return card.due < horizon && (forecast[key] ?? 1) < 0.90
+        }.sorted { priority($0) < priority($1) }
+        let limit = max(1,target / 5)
+        var allowance = limit
+        for key in repeats {
+            if allowance <= 0 { break }
+            let size = max(1,lines[key]?.count ?? 1)
+            if size > allowance && allowance != limit { continue }
+            data.revision.append(key)
+            allowance -= size
         }
         save()
     }
@@ -196,7 +223,7 @@ struct Curriculum: Codable, Equatable {
 
 extension Reader {
     func refreshCourse(now: Date = Date()) {
-        course.refresh(known:study.memorized, weak:Set(study.unresolved.map { $0.position.key }),now:now)
+        course.refresh(known:study.memorized, weak:study.weakForReview,now:now)
     }
 
     func description(of keys: [Int]) -> String {

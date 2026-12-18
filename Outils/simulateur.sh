@@ -43,6 +43,8 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture Lecture -PageTest -Fixe
     capture Suivi -PageTest -Suivi
     capture Historique -PageTest -Suivi -HistoriqueSourate
+    capture Programme -PageTest -Exemple -Programme
+    capture Detail -PageTest -Suivi -HistoriqueSourate -Detail
     capture VersetSaute -PageTest -Suivi -VersetSaute
     capture SansTajwid -PageTest -Suivi -VersetSaute -SansTajwid
     capture Masque -PageTest -Suivi -Voile

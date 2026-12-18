@@ -1,6 +1,30 @@
 import AVFoundation
 import CryptoKit
 
+// Un son mono de 100 ms avec attaque et extinction douces, sans fichier à télécharger.
+enum RecitationTone {
+    static let wave: Data = {
+        let rate = 24000, frames = rate / 10
+        var data = Data("RIFF".utf8)
+        func write<T:FixedWidthInteger>(_ x:T) {
+            var value = x.littleEndian
+            withUnsafeBytes(of:&value) { data.append(contentsOf:$0) }
+        }
+        write(UInt32(36 + frames * 2))
+        data.append(contentsOf:"WAVEfmt ".utf8)
+        write(UInt32(16)); write(UInt16(1)); write(UInt16(1))
+        write(UInt32(rate)); write(UInt32(rate * 2)); write(UInt16(2)); write(UInt16(16))
+        data.append(contentsOf:"data".utf8)
+        write(UInt32(frames * 2))
+        for i in 0..<frames {
+            let t = Double(i) / Double(rate)
+            let envelope = min(1, t / 0.006) * pow(1 - t * 10, 2)
+            write(Int16(6300 * envelope * sin(2 * Double.pi * t * (620 - 1050 * t))))
+        }
+        return data
+    }()
+}
+
 enum VoiceClips {
     private static let queue = DispatchQueue(label: "fr.lafzya.extraits", qos: .utility)
     #if os(macOS)
@@ -96,6 +120,7 @@ final class LocalMicrophone: @unchecked Sendable {
         let audio = AVAudioSession.sharedInstance()
         do {
             try audio.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
+            try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try audio.setActive(true)
             let node = mic.engine.inputNode
             let format = node.outputFormat(forBus: 0)

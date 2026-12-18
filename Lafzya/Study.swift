@@ -124,6 +124,7 @@ enum Reveal { case word, verse }
 @Observable final class Study {
     private(set) var totals: RecitationTotals
     private var lastTime: Double = 0
+    private var resuming = false
     private var counted: Position?
     private var coverage: [Int: Set<Int>] = [:]
     private var lastSave: Double = 0
@@ -258,6 +259,7 @@ enum Reveal { case word, verse }
         maskedCoverage = []
         persistTotals()
         lastTime = 0
+        resuming = false
         counted = nil
         coverage.removeAll()
         return saved
@@ -278,10 +280,11 @@ enum Reveal { case word, verse }
 
     init(defaults: UserDefaults, corpus: Corpus) {
         self.defaults = defaults
-        course = Course(defaults:defaults,corpus:corpus)
+        let log = Revisions(defaults)
+        course = Course(defaults:defaults,corpus:corpus,reviews:log)
         corrected = Set(defaults.stringArray(forKey:"study.corrected") ?? [])
-        reviews = Revisions(defaults)
-        feedback = Feedback(rawValue: defaults.string(forKey: "study.feedback") ?? "") ?? .visual
+        reviews = log
+        feedback = Feedback(rawValue: defaults.string(forKey: "study.feedback") ?? "") ?? .chime
         groupSize = min(15, max(1, defaults.object(forKey: "study.group") as? Int ?? 5))
         var saved = (try? JSONDecoder().decode(RecitationTotals.self, from: defaults.data(forKey: "study.totals") ?? Data())) ?? RecitationTotals()
         saved.restoreLetters(from: corpus)
@@ -348,7 +351,7 @@ enum Reveal { case word, verse }
         finishSession()
         session = UUID().uuidString
         inSession = true
-        course.refresh(known:memorized,weak:Set(unresolved.map { $0.position.key }))
+        course.refresh(known:memorized,weak:weakForReview)
         self.temporary = temporary
         attempt.started = Date()
         attempt.evaluated = checks
@@ -372,12 +375,19 @@ enum Reveal { case word, verse }
 
     func nextExercise(_ p: Position) {
         lastTime = 0
+        resuming = false
         counted = nil
         coverage.removeAll()
         session = UUID().uuidString
         firstLock = true
         maskFromWord(p)
     }
+
+    var weakForReview: Set<Int> {
+        Set(unresolved.filter { !$0.kind.vocalization }.map { $0.position.key })
+    }
+
+    func resetVoiceTiming() { resuming = true }
 
     private func advance(from p: Position, in book: Reading) -> Position? {
         guard book.contains(p) else { return nil }
@@ -427,7 +437,14 @@ enum Reveal { case word, verse }
             pendingHints = [:]
             firstLock = false
         }
-        if !temporary && timeMs > lastTime {
+        if resuming && timeMs > 0 {
+            lastTime = timeMs
+            resuming = false
+        } else if !temporary && timeMs > lastTime {
+            if masked, lastTime > 0, let old = counted, old.key == p.key, p.index == old.index + 1,
+               (4000..<12000).contains(timeMs - lastTime) {
+                attempt.pauses.insert(p.key)
+            }
             // Les longues périodes sans progression ne sont pas assimilées à de la récitation.
             totals.seconds += min(3, (timeMs - lastTime) / 1000)
             lastTime = timeMs

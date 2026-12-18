@@ -95,6 +95,8 @@ struct CourseView: View {
                         Label("Cycle de révision",systemImage:"calendar").font(.headline)
                         Divider()
                         Text("Tous mes acquis en \(plan.interval) \(plan.cycleUnit)")
+                        Text("Les versets à risque passent en premier. Une courte reprise peut s’ajouter si un passage risque d’être oublié avant la prochaine séance.")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Text(Curriculum.weekdaysOrder.filter(plan.weekdays.contains).map { Curriculum.names[$0-1] }.joined(separator:" · "))
                             .foregroundStyle(.secondary).font(.subheadline)
                         if let end = course.cycleEnd {
@@ -211,7 +213,7 @@ private struct CourseWizard: View {
                 if step < 3 { step += 1; return }
                 guard valid else { return }
                 reader.study.replaceKnown(known)
-                reader.course.configure(plan,corpus:reader.corpus,known:known,weak:Set(reader.study.unresolved.map { $0.position.key }))
+                reader.course.configure(plan,corpus:reader.corpus,known:known,weak:reader.study.weakForReview)
                 finish()
             }
         }

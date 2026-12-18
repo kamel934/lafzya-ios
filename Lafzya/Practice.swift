@@ -9,7 +9,9 @@ extension Position {
 }
 
 enum Feedback: String, CaseIterable {
-    case visual = "Repère visuel", vibration = "Vibration", pause = "Pause", silent = "Bilan uniquement"
+    case chime = "Vibration et son", vibration = "Vibration", visual = "Repère visuel", pause = "Pause", silent = "Bilan uniquement"
+    var vibrates: Bool { self == .chime || self == .vibration || self == .pause }
+    var sounds: Bool { self == .chime || self == .pause }
 }
 
 enum FinishLine: String, CaseIterable {
@@ -105,6 +107,7 @@ struct Attempt {
     var hints: [Position:Int] = [:]
     var completed: Set<Int> = []
     var maskedComplete: Set<Int> = []
+    var pauses: Set<Int> = []
     var masked: Set<Position> = []
     var errors: [String:ReviewItem] = [:]
     var exam = false
@@ -172,6 +175,61 @@ struct Report: Codable {
     let before: [Int:Card]
     var grades: [Int:Grade]
     var edited: Set<Int> = []
+    var recurringPauses: Set<Int>?
+}
+
+// Un silence isolé peut être une respiration. Deux jours distincts sont requis.
+private struct Fluency: Codable {
+    var day: Date
+    var paused: Bool
+    var previousPaused = false
+    mutating func record(day newDay:Date, paused newPause:Bool) {
+        if day != newDay {
+            previousPaused = paused
+            day = newDay
+            paused = newPause
+        } else {
+            paused = paused && newPause
+        }
+    }
+}
+
+struct ChapterMastery {
+    let measured: Int
+    let percent: Int
+}
+
+enum TrendPeriod: String, CaseIterable {
+    case week = "Semaine", month = "Mois", year = "Année", all = "Tout"
+    func start(at now:Date, calendar:Calendar = .current) -> Date {
+        let day = calendar.startOfDay(for:now)
+        switch self {
+        case .week: return calendar.date(byAdding:.day,value:-6,to:day) ?? day
+        case .month: return calendar.date(byAdding:.month,value:-1,to:day) ?? day
+        case .year: return calendar.date(byAdding:.year,value:-1,to:day) ?? day
+        case .all: return .distantPast
+        }
+    }
+}
+
+struct TrendPoint: Identifiable {
+    let session: ChapterSummary
+    let index: Int
+    let value: Double
+    let average: Double?
+    var id: UUID { session.id }
+
+    static func series(_ sessions:[ChapterSummary], period:TrendPeriod, accuracy:Bool, now:Date = Date()) -> [TrendPoint] {
+        let start = period.start(at:now)
+        var points = [TrendPoint]()
+        for session in sessions where session.date >= start && session.date <= now {
+            guard let score = session.score else { continue }
+            let value = accuracy ? score.precisionPercent : score.errorsPerPage
+            let average = points.count < 4 ? nil : (points.suffix(4).reduce(value) { $0 + $1.value } / 5)
+            points.append(TrendPoint(session:session,index:points.count,value:value,average:average))
+        }
+        return points
+    }
 }
 
 struct ObservationPoint: Codable {
@@ -188,6 +246,7 @@ struct ObservationPoint: Codable {
         var samples: [Position:[ObservationPoint]] = [:]
         var last: Report?
         var chapters: [Int:[ChapterLog]]?
+        var fluency: [Int:Fluency]?
     }
     private var data: Storage
     private let defaults: UserDefaults
@@ -198,6 +257,26 @@ struct ObservationPoint: Codable {
     func logs(for chapter:Int) -> [ChapterLog] { data.chapters?[chapter] ?? [] }
     var cards: [Int:Card] { data.cards }
     func samples(_ p: Position) -> [ObservationPoint] { data.samples[p] ?? [] }
+
+    // Même courbe d'oubli et mêmes paramètres que la planification des cartes.
+    func recall(_ key:Int, at date:Date) -> Double? {
+        guard let card = data.cards[key], card.lastReview != nil, card.stability > 0 else { return nil }
+        let value = scheduler.getRetrievability(card:card,now:date).number
+        return value.isFinite ? min(1,max(0,value)) : nil
+    }
+
+    func mastery(_ chapter:Chapter, known:Set<Int>, now:Date = Date()) -> ChapterMastery? {
+        // À l'instant d'une révision, même une carte ratée aurait un rappel de 100 %.
+        let horizon = now.addingTimeInterval(86400)
+        let scores = (1...chapter.count).compactMap { verse -> Double? in
+            let key = Study.key(chapter.id,verse)
+            guard known.contains(key), data.fluency?[key] != nil else { return nil }
+            return recall(key,at:horizon)
+        }
+        guard !scores.isEmpty else { return nil }
+        let average = scores.reduce(0,+) / Double(scores.count)
+        return ChapterMastery(measured:scores.count,percent:Int((average * 100).rounded()))
+    }
 
     init(_ defaults: UserDefaults) {
         self.defaults = defaults
@@ -234,7 +313,19 @@ struct ObservationPoint: Codable {
             data.chapters?[chapter,default:[]].append(ChapterLog(chapter:chapter,attempt:attempt))
         }
         let mistakes = Dictionary(grouping: errors.filter { !$0.kind.vocalization }, by: \.position)
-        let points = attempt.masked.union(attempt.hints.keys)
+        var recurring = Set<Int>()
+        let points: Set<Position> = attempt.evaluated ? attempt.masked.union(attempt.hints.keys) : []
+        if attempt.evaluated {
+            let day = Calendar.current.startOfDay(for:now)
+            if data.fluency == nil { data.fluency = [:] }
+            for key in attempt.maskedComplete where known.contains(key) {
+                let paused = attempt.pauses.contains(key)
+                var entry = data.fluency?[key] ?? Fluency(day:day,paused:paused)
+                entry.record(day:day,paused:paused)
+                data.fluency?[key] = entry
+                if entry.paused && entry.previousPaused { recurring.insert(key) }
+            }
+        }
         var grades: [Int:Grade] = [:]
         var before: [Int:Card] = [:]
         for p in points {
@@ -244,13 +335,13 @@ struct ObservationPoint: Codable {
             data.samples[p] = Array((samples(p) + [item]).suffix(12))
             let k = p.key
             guard known.contains(k), attempt.maskedComplete.contains(k) || item.value > 0 else { continue }
-            let grade: Grade = item.value >= 0.75 ? .again : (item.value > 0 ? .hard : .good)
+            let grade: Grade = item.value >= 0.75 ? .again : (item.value > 0 || recurring.contains(k) ? .hard : .good)
             if let previous = grades[k], previous.rawValue <= grade.rawValue { continue }
             grades[k] = grade
             before[k] = data.cards[k] ?? FSRSDefaults().createEmptyCard(now: now)
         }
         data.last = Report(date: now, exam: attempt.exam, errors: errors, completed: attempt.completed,
-                           hints: attempt.hints, before: before, grades: grades)
+                           hints: attempt.hints, before: before, grades: grades, recurringPauses:recurring)
         for (key, grade) in grades { schedule(key, grade) }
         save()
         return true
@@ -285,7 +376,7 @@ struct ObservationPoint: Codable {
                     data.cards[k] = old
                     report.grades[k] = nil
                 } else {
-                    report.grades[k] = help == 2 ? .again : (help == 1 ? .hard : .good)
+                    report.grades[k] = help == 2 ? .again : (help == 1 || report.recurringPauses?.contains(k) == true ? .hard : .good)
                 }
             }
             data.last = report

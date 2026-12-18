@@ -26,6 +26,7 @@ struct ChapterHistory: View {
     @State private var older: [ReviewItem] = []
     @State private var showOlder = false
     @State private var showLive = false
+    @State private var mastery: ChapterMastery?
 
     var body: some View {
         let current = reader.study.liveSummary(for:chapter.id,in:reader.corpus.mushaf)
@@ -59,8 +60,9 @@ struct ChapterHistory: View {
                         Label("Aucun mot évalué dans cette sourate pour le moment.",systemImage:"waveform")
                             .font(.subheadline).foregroundStyle(palette.muted)
                     }
+                    masteryCard
                     if archive.contains(where:{ $0.score != nil }) {
-                        ChapterTrend(sessions:archive.filter { $0.score != nil },palette:palette)
+                        ChapterTrend(sessions:archive,palette:palette)
                     }
                     HStack {
                         Text("Séances précédentes").font(.headline)
@@ -100,9 +102,11 @@ struct ChapterHistory: View {
         let linked = Set(records.flatMap(\.issueIDs)).union(study.sessionErrors.map(\.id))
         older = study.history.filter { $0.position.chapter == chapter.id && !linked.contains($0.id) }
         archive = study.chapterHistory(chapter.id,in:reader.corpus.mushaf)
+        mastery = study.reviews.mastery(chapter,known:study.memorized)
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-HistoriqueSourate"), let book {
-            showLive = true
+            showLive = ProcessInfo.processInfo.arguments.contains("-Detail")
+            mastery = ChapterMastery(measured:chapter.count,percent:92)
             archive = [3,2,4,1,2,1,0,2,0,1,0,0].enumerated().compactMap { offset,n in
                 var sample = Attempt()
                 sample.started = Date().addingTimeInterval(-Double(12-offset)*86400)
@@ -119,6 +123,27 @@ struct ChapterHistory: View {
             }
         }
         #endif
+    }
+
+    private var masteryCard: some View {
+        DisclosureGroup {
+            Text("Estimation du rappel dans 24 h pour les versets évalués en entier, texte masqué. Elle évolue avec l’espacement des séances, les erreurs, les indices et les pauses répétées.")
+                .font(.footnote).foregroundStyle(palette.muted)
+                .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
+        } label: {
+            HStack(spacing:10) {
+                Image(systemName:"brain.head.profile").font(.title3).foregroundStyle(palette.berry)
+                VStack(alignment:.leading,spacing:3) {
+                    Text("Maîtrise estimée").font(.subheadline.bold())
+                    Text(mastery.map { "\($0.measured) sur \(chapter.count) versets évalués" } ?? "Récite de mémoire pour l’estimer")
+                        .font(.caption).foregroundStyle(palette.muted)
+                }
+                Spacer(minLength:2)
+                if let mastery {
+                    Text("\(mastery.percent) %").font(.system(.title3,design:.rounded).bold()).monospacedDigit()
+                }
+            }.frame(minHeight:44)
+        }.padding(.horizontal,16).padding(.vertical,9).lafzyaCard(palette)
     }
 
     // Une séance sans faute reste aussi lisible que les séances dépliables.
@@ -213,48 +238,90 @@ struct ChapterHistory: View {
 private struct ChapterTrend: View {
     let sessions: [ChapterSummary]
     let palette: Palette
+    @State private var period = TrendPeriod.month
     @State private var accuracy = false
     @State private var selection: Int?
-    private func value(_ session:ChapterSummary) -> Double {
-        guard let score = session.score else { return 0 }
-        return accuracy ? score.precisionPercent : score.errorsPerPage
-    }
+    private var amber: Color { palette.night ? Palette.apricot : Color(uiColor:UIColor(rgb:0xA65414)) }
 
     var body: some View {
-        let index = min(max(selection ?? sessions.count-1,0),sessions.count-1)
-        let item = sessions[index]
-        VStack(alignment:.leading,spacing:12) {
-            Text("Évolution").font(.headline)
+        let series = TrendPoint.series(sessions,period:period,accuracy:accuracy)
+        VStack(alignment:.leading,spacing:13) {
+            HStack {
+                Text("Évolution").font(.headline)
+                Spacer()
+                Menu {
+                    Picker("Période",selection:$period) {
+                        ForEach(TrendPeriod.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    HStack(spacing:6) {
+                        Text(period.rawValue)
+                        Image(systemName:"chevron.down").font(.caption2.bold())
+                    }.font(.subheadline.weight(.medium)).padding(.horizontal,11).frame(height:31)
+                        .background(palette.panel,in:Capsule()).frame(minHeight:40)
+                }.accessibilityLabel("Période, \(period.rawValue)")
+            }
             Picker("Indicateur",selection:$accuracy) {
                 Text("Erreurs / page").tag(false)
                 Text("Précision").tag(true)
             }.pickerStyle(.segmented)
-            HStack {
-                Text(item.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier:"fr_FR"))))
-                Spacer()
-                Text(accuracy ? item.rate : item.average + " / page").bold().foregroundStyle(palette.berry)
-            }.font(.subheadline).monospacedDigit()
-            Chart {
-                ForEach(sessions.indices,id:\.self) { i in
-                    LineMark(x:.value("Séance",i),y:.value("Résultat",value(sessions[i])))
-                        .foregroundStyle(palette.berry).lineStyle(StrokeStyle(lineWidth:2))
-                    PointMark(x:.value("Séance",i),y:.value("Résultat",value(sessions[i])))
-                        .foregroundStyle(palette.berry).symbolSize(i == index ? 70 : 14)
-                }
-                RuleMark(x:.value("Sélection",index)).foregroundStyle(palette.berry.opacity(0.25))
+            if series.isEmpty {
+                Text("Aucune séance évaluée sur cette période.").font(.subheadline)
+                    .foregroundStyle(palette.muted).padding(.vertical,24)
+            } else {
+                let item = series[min(max(selection ?? series.count-1,0),series.count-1)]
+                HStack {
+                    Text(item.session.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier:"fr_FR"))))
+                        .font(.caption).foregroundStyle(palette.muted)
+                    Spacer()
+                    Text(accuracy ? item.session.rate : item.session.average + " / page")
+                        .font(.subheadline.bold()).foregroundStyle(palette.berry)
+                }.monospacedDigit()
+                graph(series,selected:item)
+                HStack {
+                    if let average = item.average {
+                        RoundedRectangle(cornerRadius:1).fill(amber).frame(width:14,height:3)
+                        Text("Moy. 5 séances")
+                        Text(chapterNumber(average) + (accuracy ? " %" : " / page")).bold().foregroundStyle(amber)
+                    } else {
+                        Text("Séance \(item.index+1) sur \(series.count)")
+                    }
+                    Spacer(minLength:2)
+                    Text(item.session.rangeLabel).lineLimit(1)
+                }.font(.caption).foregroundStyle(palette.muted)
             }
-            .chartXAxis(.hidden)
-            .chartXScale(domain:0...max(1,sessions.count-1),range:.plotDimension(startPadding:6,endPadding:6))
-            .chartYScale(domain:0.0...(accuracy ? 100.0 : max(1.0,ceil(sessions.map(value).max() ?? 1))))
-            .chartYAxis { AxisMarks(position:.leading,values:.automatic(desiredCount:4)) }
-            .chartXSelection(value:$selection)
-            .frame(height:138)
-            HStack {
-                Text("Séance \(index+1) sur \(sessions.count)")
-                Spacer()
-                Text(item.rangeLabel).lineLimit(1)
-            }.font(.caption).foregroundStyle(palette.muted)
-        }.padding(16).lafzyaCard(palette)
+        }
+        .padding(.horizontal,16).padding(.top,10).padding(.bottom,16).lafzyaCard(palette)
+        .onChange(of:period) { _,_ in selection = nil }
+    }
+
+    private func graph(_ series:[TrendPoint],selected:TrendPoint) -> some View {
+        let top = accuracy ? 100.0 : max(1.0,ceil(series.map(\.value).max() ?? 1))
+        let bottom = accuracy ? max(0.0,min(90.0,floor((series.map(\.value).min() ?? 0)/10)*10)) : 0.0
+        return Chart {
+            ForEach(series) { point in
+                LineMark(x:.value("Séance",point.index),y:.value("Résultat",point.value),
+                         series:.value("Série","Résultat"))
+                    .foregroundStyle(palette.berry).lineStyle(StrokeStyle(lineWidth:1.8,lineJoin:.round))
+                if let mean = point.average {
+                    LineMark(x:.value("Séance",point.index),y:.value("Moyenne",mean),
+                             series:.value("Série","Moyenne"))
+                        .foregroundStyle(amber).lineStyle(StrokeStyle(lineWidth:2,lineCap:.round,dash:[4,4]))
+                }
+                if point.index == selected.index || series.count < 50 {
+                    PointMark(x:.value("Séance",point.index),y:.value("Résultat",point.value))
+                        .foregroundStyle(palette.berry).symbolSize(point.index == selected.index ? 58 : 13)
+                }
+            }
+            RuleMark(x:.value("Sélection",selected.index)).foregroundStyle(palette.berry.opacity(0.22))
+        }
+        .chartXAxis(.hidden)
+        .chartXScale(domain:0...max(1,series.count-1),range:.plotDimension(startPadding:6,endPadding:6))
+        .chartYScale(domain:bottom...top,range:.plotDimension(startPadding:6,endPadding:6))
+        .chartYAxis { AxisMarks(position:.leading,values:.automatic(desiredCount:4)) }
+        .chartXSelection(value:$selection)
+        .frame(height:120)
+        .accessibilityLabel(accuracy ? "Précision par séance en pourcentage" : "Erreurs par page au fil des séances")
     }
 }
 
@@ -309,6 +376,10 @@ struct StudySettings: View {
                 Picker("Sur erreur confirmée", selection: $study.feedback) {
                     ForEach(Feedback.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                if study.feedback.sounds {
+                    Text("Un son bref accompagne la vibration. Elle est plus marquée pour un saut de verset ou de sourate.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 DisclosureGroup("Contrôles avancés") {
                     Toggle("Voyelles, chadda et allongements", isOn: $study.vowels)
                     Text("Ces détections sont expérimentales. Elles restent hors du calcul des révisions.")
@@ -328,7 +399,7 @@ struct StudySettings: View {
         }
         Section {
             DisclosureGroup("Comment sont choisies les dates ?") {
-                Text("FSRS 6 vise 90 % de rétention. Les indices et les erreurs confirmées rapprochent la prochaine révision. Vous pouvez ajuster chaque note dans le bilan.").font(.footnote)
+                Text("FSRS 6 vise 90 % de rappel. Le programme privilégie les versets que tu risques d’oublier avant ta prochaine séance. Les erreurs et les indices rapprochent la révision. Une pause de 4 à 12 secondes entre deux mots du même verset peut aussi la rapprocher si elle se répète sur deux jours de pratique. Elle ne compte jamais comme erreur. Tu peux modifier la note dans le bilan.").font(.footnote)
             }
         } header: { Text("Révisions") }
     }

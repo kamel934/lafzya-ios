@@ -2,6 +2,8 @@ import AVFoundation
 
 @main struct AudioTest {
     static func main() async throws {
+        let signal = try AVAudioPlayer(data:RecitationTone.wave)
+        precondition(abs(signal.duration - 0.1) < 0.001 && signal.numberOfChannels == 1)
         let id = UUID().uuidString
         defer { try? VoiceClips.deleteAll() }
         VoiceClips.save(Array(repeating: 0, count: 8 * 16000), id: id)
