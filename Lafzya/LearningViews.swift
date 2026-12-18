@@ -41,6 +41,7 @@ struct WordCardsHome: View {
     private struct BrowserSelection: Hashable {
         let title: String
         let cards: [Position]
+        var restoring = false
     }
     @State private var browser: BrowserSelection?
     @State private var chapter = 1
@@ -70,25 +71,24 @@ struct WordCardsHome: View {
         .navigationTitle("Vocabulaire")
         .toolbar {
             ToolbarItem(placement:.topBarTrailing) {
-                Button { options.toggle() } label: { Image(systemName:"slider.horizontal.3") }
-                    .accessibilityLabel("Rythme des cartes")
+                Button { options = true } label: { Image(systemName:"slider.horizontal.3") }
+                    .accessibilityLabel("Réglages du vocabulaire")
             }
         }
         .onAppear {
-            guard !loaded else { return }
+            guard !loaded else { reloadDecks(); return }
             loaded = true
-            let targets = Set(reader.course.keys)
-            let acquired = reader.study.memorized
-            program = words.deck(in:reader.corpus.mushaf,keys:targets)
-            known = words.deck(in:reader.corpus.mushaf,keys:acquired)
-            var used = Set(program.map(words.term))
-            priority = program + known.filter { used.insert(words.term($0)).inserted }
             chapter = reader.position.chapter
-            let initialCards = cardsForChapter(reader.position.chapter)
-            sourate = initialCards
+            reloadDecks()
             #if DEBUG && targetEnvironment(simulator)
+            let initialCards = sourate
             let args = ProcessInfo.processInfo.arguments
-            if args.contains("-Carte") || args.contains("-Recto") {
+            if args.contains("-Categories") {
+                options = true
+            } else if args.contains("-MotsAcquis") {
+                for p in initialCards.prefix(3) { words.setAcquired(true,for:p) }
+                browser = BrowserSelection(title:"Déjà acquis",cards:words.acquired,restoring:true)
+            } else if args.contains("-Carte") || args.contains("-Recto") {
                 open("Al-Masad",positions:reader.vocabulary(for:[111003,111004]))
                 if args.contains("-Carte") { revealed = round.current }
             } else if args.contains("-Seconde") || args.contains("-Libre") {
@@ -121,14 +121,26 @@ struct WordCardsHome: View {
             #endif
         }
         .onChange(of:chapter) { _,n in sourate = cardsForChapter(n) }
+        .onChange(of:words.categories) { _,_ in reloadDecks() }
+        .onChange(of:words.acquired) { _,_ in reloadDecks() }
+        .navigationDestination(isPresented:$options) { VocabularyOptions(reader:reader) }
         .navigationDestination(item:$browser) { selection in
-            DeckBrowser(reader:reader,deck:selection.cards,title:selection.title).lafzyaPage(palette)
+            DeckBrowser(reader:reader,deck:selection.cards,title:selection.title,restoring:selection.restoring).lafzyaPage(palette)
         }
         .navigationDestination(isPresented:$started) { studyPage }
     }
 
     @ViewBuilder private var saveWarning: some View {
         if words.saveFailed { Text("Enregistrement impossible sur cet appareil.").font(.footnote).foregroundStyle(.red) }
+    }
+
+    private func reloadDecks() {
+        let atlas = reader.corpus.mushaf
+        program = words.deck(in:atlas,keys:Set(reader.course.keys))
+        known = words.deck(in:atlas,keys:reader.study.memorized)
+        var used = Set(program.map(words.term))
+        priority = program + known.filter { used.insert(words.term($0)).inserted }
+        sourate = cardsForChapter(chapter)
     }
 
     private func cardsForChapter(_ n:Int) -> [Position] {
@@ -140,7 +152,7 @@ struct WordCardsHome: View {
         }
         var seen = Set<Int>()
         occurrences = positions
-        return positions.filter { seen.insert(words.term($0)).inserted }
+        return positions.filter { words.available($0) && seen.insert(words.term($0)).inserted }
     }
 
     private var chapterProgress: some View {
@@ -168,7 +180,7 @@ struct WordCardsHome: View {
                 }.disabled(difficult.isEmpty)
                 Button { train(chapterName,sourate) } label: {
                     Label(chapterName,systemImage:"book")
-                }
+                }.disabled(sourate.isEmpty)
                 if !program.isEmpty {
                     Button { train("Programme",program) } label: { Label("Programme",systemImage:"calendar") }
                 }
@@ -196,35 +208,33 @@ struct WordCardsHome: View {
         let count = words.counts(daily,now:now)
         let ch = reader.corpus.chapters[chapter-1]
         return VStack(alignment:.leading,spacing:13) {
-            if options {
-                VStack(alignment:.leading,spacing:6) {
-                    Stepper("\(words.limit) nouveautés par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30)
-                        .font(.subheadline.weight(.medium))
-                    Text("La limite est commune à tous les paquets. Après les révisions, tu découvres des mots fréquents et variés, avec en général un mot-outil sur cinq.")
-                        .font(.footnote).foregroundStyle(palette.muted)
-                    Text("Un oubli ou deux notes « Difficile » placent le mot dans les mots difficiles. Les bonnes réponses le font sortir progressivement. Les essais libres et la deuxième chance ne changent aucune note.")
-                        .font(.footnote).foregroundStyle(palette.muted)
-                }.padding(13).lafzyaCard(palette,radius:14)
+            if daily.isEmpty {
+                Button { options = true } label: {
+                    Label("Aucune carte disponible · Choisir les catégories",systemImage:"slider.horizontal.3")
+                        .font(.footnote.weight(.medium)).frame(maxWidth:.infinity,minHeight:52)
+                        .lafzyaCard(palette,radius:14)
+                }
+            } else {
+                Button {
+                    if count.ready + count.learning > 0 { open("Aujourd’hui",positions:daily) }
+                    else { explore("Toutes mes cartes",daily) }
+                } label: {
+                    HStack(spacing:12) {
+                        Image(systemName:count.ready > 0 ? "play.fill" : count.learning > 0 ? "timer" : "checkmark")
+                            .font(.system(size:13,weight:.bold)).frame(width:34,height:34)
+                            .foregroundStyle(Palette.mulberry).background(Palette.apricot,in:Circle())
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(count.ready > 0 ? "Étudier maintenant" : count.learning > 0 ? "Reprendre" : "À jour")
+                                .font(.subheadline.weight(.semibold))
+                            Text(priority.isEmpty ? "Sourate en cours · \(ch.name)" : words.studiedToday == 1 ? "Aujourd’hui · 1 carte étudiée" : "Aujourd’hui · \(words.studiedToday) cartes étudiées")
+                                .font(.caption).foregroundStyle(Color.white.opacity(0.82))
+                        }
+                        Spacer(minLength:0)
+                        Text("\(count.ready)").font(.system(.title3,design:.rounded).bold()).monospacedDigit()
+                            .accessibilityLabel("\(count.ready) cartes disponibles")
+                    }.foregroundStyle(.white).padding(.horizontal,15).padding(.vertical,12).background(Evening())
+                }.buttonStyle(.plain)
             }
-            Button {
-                if count.ready + count.learning > 0 { open("Aujourd’hui",positions:daily) }
-                else { explore("Toutes mes cartes",daily) }
-            } label: {
-                HStack(spacing:12) {
-                    Image(systemName:count.ready > 0 ? "play.fill" : count.learning > 0 ? "timer" : "checkmark")
-                        .font(.system(size:13,weight:.bold)).frame(width:34,height:34)
-                        .foregroundStyle(Palette.mulberry).background(Palette.apricot,in:Circle())
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(count.ready > 0 ? "Étudier maintenant" : count.learning > 0 ? "Reprendre" : "À jour")
-                            .font(.subheadline.weight(.semibold))
-                        Text(priority.isEmpty ? "Sourate en cours · \(ch.name)" : words.studiedToday == 1 ? "Aujourd’hui · 1 carte étudiée" : "Aujourd’hui · \(words.studiedToday) cartes étudiées")
-                            .font(.caption).foregroundStyle(Color.white.opacity(0.82))
-                    }
-                    Spacer(minLength:0)
-                    Text("\(count.ready)").font(.system(.title3,design:.rounded).bold()).monospacedDigit()
-                        .accessibilityLabel("\(count.ready) cartes disponibles")
-                }.foregroundStyle(.white).padding(.horizontal,15).padding(.vertical,12).background(Evening())
-            }.buttonStyle(.plain)
             VStack(spacing:0) {
                 HStack(spacing:0) {
                     Text("Paquets").font(.subheadline.weight(.semibold))
@@ -245,6 +255,7 @@ struct WordCardsHome: View {
                 chapterProgress
             }.lafzyaCard(palette,radius:16)
             freeMenu
+            if !words.acquired.isEmpty { AcquiredLink(reader:reader) }
             HStack {
                 Text("Prochaines révisions").font(.subheadline.weight(.semibold))
                 Spacer()
@@ -257,7 +268,7 @@ struct WordCardsHome: View {
                     .font(.footnote).foregroundStyle(palette.muted)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(14).lafzyaCard(palette,radius:14)
             }
-            Button { explore("Toutes mes cartes",daily) } label: {
+            Button { if daily.isEmpty { options = true } else { explore("Toutes mes cartes",daily) } } label: {
                 HStack(spacing:9) {
                     Image(systemName:"rectangle.stack").foregroundStyle(palette.berry)
                     Text("Explorer les cartes").font(.subheadline.weight(.medium))
@@ -284,7 +295,8 @@ struct WordCardsHome: View {
         return VStack(spacing:0) {
             HStack(spacing:0) {
                 Button {
-                    if counts.ready + counts.learning > 0 { open(title,positions:positions) }
+                    if positions.isEmpty { options = true }
+                    else if counts.ready + counts.learning > 0 { open(title,positions:positions) }
                     else { explore(title,positions) }
                 } label: {
                     HStack(spacing:0) {
@@ -300,7 +312,7 @@ struct WordCardsHome: View {
                         }
                     }.frame(minHeight:51).contentShape(Rectangle())
                 }.accessibilityHint("Étudier le paquet")
-                Button { explore(title,positions) } label: {
+                Button { if positions.isEmpty { options = true } else { explore(title,positions) } } label: {
                     Image(systemName:"list.bullet").font(.footnote.weight(.medium)).foregroundStyle(palette.muted)
                         .frame(width:44,height:48).contentShape(Rectangle())
                 }.accessibilityLabel("Parcourir \(title)")
@@ -346,9 +358,11 @@ struct WordCardsHome: View {
 
     private func train(_ title:String,_ positions:[Position]) {
         guard !positions.isEmpty else { return }
+        let draw = Array(words.balanced(positions,shuffle:true).prefix(10))
+        guard !draw.isEmpty else { started = false; return }
         deckTitle = title
         deck = positions
-        round = WordRound(Array(words.balanced(positions,shuffle:true).prefix(10)),free:true)
+        round = WordRound(draw,free:true)
         revealed = nil
         started = true
     }
@@ -400,8 +414,13 @@ struct WordCardsHome: View {
                         Spacer()
                         Text(words.frequency(position) == 1 ? "1 occurrence" : "\(words.frequency(position)) occurrences")
                     }.font(.caption).foregroundStyle(palette.muted)
+                    if let category = words.category(position) {
+                        Text(category.label).font(.caption.weight(.medium))
+                            .foregroundStyle(palette.berry).padding(.horizontal,10).padding(.vertical,4)
+                            .background(palette.berry.opacity(0.08),in:Capsule())
+                    }
                     Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:43))
-                        .lineLimit(1).minimumScaleFactor(0.65).padding(.top,7)
+                        .lineLimit(1).minimumScaleFactor(0.65)
                     if shown {
                         Text(word.french).font(.system(.title3,design:.serif).weight(.semibold)).foregroundStyle(palette.berry)
                     } else {
@@ -419,6 +438,15 @@ struct WordCardsHome: View {
                     .onTapGesture { if !shown { revealed = position } }
                     .animation(reduced ? nil : .easeOut(duration:0.14),value:shown)
             }.id(position)
+            Button {
+                round.markAcquired(learning:words)
+                revealed = nil
+            } label: {
+                Label("Déjà acquis",systemImage:"checkmark.seal")
+                    .font(.footnote.weight(.medium)).foregroundStyle(palette.berry)
+                    .padding(.horizontal,16).frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityHint("Retirer cette carte des séances de tous les paquets")
             if !shown {
                 StudyCommit(title:"Afficher la réponse") { revealed = position }
             } else if round.free || round.retrying {
@@ -440,14 +468,15 @@ struct WordCardsHome: View {
                 Image(systemName:"checkmark.circle").font(.title2).foregroundStyle(palette.berry)
                 Text("Séance terminée").font(.system(.title3,design:.serif).bold())
                 VStack(spacing:10) {
-                    resultRow("Du premier coup",round.firstTry)
+                    if round.skipped > 0 { resultRow("Déjà acquis",round.skipped) }
+                    if round.firstTry > 0 || round.skipped == 0 { resultRow("Du premier coup",round.firstTry) }
                     if round.secondTry + round.missed > 0 {
                         resultRow("À la deuxième chance",round.secondTry)
                         resultRow("À retravailler",round.missed)
                     }
                 }.padding(14).lafzyaCard(palette,radius:14)
                 if round.free {
-                    Text("Tes révisions restent inchangées.").font(.footnote).foregroundStyle(palette.muted)
+                    Text("Les réponses libres ne modifient pas les notes.").font(.footnote).foregroundStyle(palette.muted)
                     Button("Nouvelle série") { train(deckTitle,deck) }.font(.subheadline.bold()).frame(minHeight:44)
                 } else if round.secondTry + round.missed > 0 {
                     Text("Seule la première réponse compte pour la prochaine révision.")
@@ -489,7 +518,7 @@ struct WordCardsHome: View {
             line + Text(verse.words[j].arabic + " ").foregroundColor(j == i ? palette.berry : ink)
         }
         return (line + Text(end < verse.words.count ? "…" : ""))
-            .font(.custom(Typeface.hafs,fixedSize:23)).environment(\.layoutDirection,.rightToLeft)
+            .font(.custom(Typeface.hafs,fixedSize:26)).lineSpacing(3).environment(\.layoutDirection,.rightToLeft)
             .fixedSize(horizontal:false,vertical:true)
     }
 
@@ -516,10 +545,89 @@ struct WordCardsHome: View {
     }
 }
 
+private struct VocabularyOptions: View {
+    let reader: Reader
+    private var words: Learning { reader.learning }
+    private var palette: Palette { Palette(night:reader.night) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                HStack {
+                    Text("Mots à apprendre").font(.subheadline.bold())
+                    Spacer()
+                    Button("Tout choisir") { words.selectCategories(Learning.Category.all) }
+                        .font(.footnote.weight(.medium))
+                        .disabled(words.categories == Learning.Category.all)
+                }
+                VStack(spacing:0) {
+                    ForEach(Learning.Category.allCases,id:\.self) { kind in
+                        if kind != .verb { Divider() }
+                        categoryRow(kind)
+                    }
+                }.padding(.horizontal,14).lafzyaCard(palette,radius:16)
+                Text("Une catégorie décochée est mise en pause. Tes cartes et leurs dates de révision sont conservées.")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                VStack(alignment:.leading,spacing:8) {
+                    Stepper(value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30) {
+                        Text(words.limit == 1 ? "1 nouveauté par jour" : "\(words.limit) nouveautés par jour")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Text("Limite commune à tous les paquets. Les révisions passent en premier.")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                }.padding(14).lafzyaCard(palette,radius:16)
+                if !words.acquired.isEmpty {
+                    AcquiredLink(reader:reader)
+                }
+            }.padding(16)
+        }.tint(palette.berry).lafzyaPage(palette)
+            .navigationTitle("Réglages du vocabulaire").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func categoryRow(_ kind: Learning.Category) -> some View {
+        let checked = words.categories.contains(kind)
+        return Button {
+            var selection = words.categories
+            if checked { selection.remove(kind) } else { selection.insert(kind) }
+            words.selectCategories(selection)
+        } label: {
+            HStack(spacing:12) {
+                Image(systemName:checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size:19)).foregroundStyle(checked ? palette.berry : palette.muted)
+                Text(kind.plural).font(.subheadline.weight(checked ? .medium : .regular))
+                    .foregroundStyle(Color(uiColor:palette.ink))
+                Spacer()
+            }.frame(minHeight:45).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .disabled(checked && words.categories.count == 1)
+            .accessibilityValue(checked ? "Sélectionné" : "Désélectionné")
+    }
+}
+
+private struct AcquiredLink: View {
+    let reader: Reader
+    var body: some View {
+        let palette = Palette(night:reader.night)
+        let cards = reader.learning.acquired
+        NavigationLink {
+            DeckBrowser(reader:reader,deck:cards,title:"Déjà acquis",restoring:true).lafzyaPage(palette)
+        } label: {
+            HStack(spacing:9) {
+                Image(systemName:"checkmark.seal").foregroundStyle(palette.berry)
+                Text("Déjà acquis").font(.subheadline.weight(.medium))
+                Spacer()
+                Text("\(cards.count)").font(.footnote).foregroundStyle(palette.muted)
+                Image(systemName:"chevron.right").font(.caption2.weight(.bold)).foregroundStyle(palette.muted)
+            }.padding(.horizontal,13).frame(minHeight:46).lafzyaCard(palette,radius:14)
+        }.buttonStyle(.plain)
+    }
+}
+
 private struct DeckBrowser:View {
     let reader:Reader
     let deck:[Position]
     let title:String
+    var restoring = false
     @State private var filter:Learning.Phase?
     @State private var query = ""
     @State private var sort = 0
@@ -541,6 +649,7 @@ private struct DeckBrowser:View {
     private var visible:[Entry] {
         let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
         let results = rows.filter { item in
+            (!restoring || words.isAcquired(item.p)) &&
             (filter == nil || item.phase == filter) &&
             (q.isEmpty || item.arabic.localizedStandardContains(q) || item.french.localizedStandardContains(q))
         }
@@ -552,21 +661,26 @@ private struct DeckBrowser:View {
 
     var body:some View {
         VStack(spacing:0) {
-            HStack {
-                Menu {
-                    Button("Toutes") { filter = nil }
-                    ForEach(Learning.Phase.allCases,id:\.self) { phase in
-                        Button(phase.rawValue) { filter = phase }
-                    }
-                } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
-                Spacer()
-                Picker("Trier",selection:$sort) {
-                    Text("Équilibré").tag(0)
-                    Text("Fréquence").tag(3)
-                    Text("Échéance").tag(1)
-                    Text("Ordre du Coran").tag(2)
-                }.pickerStyle(.menu)
-            }.font(.footnote.weight(.medium)).padding(.horizontal,16).frame(minHeight:43)
+            if restoring {
+                Text("Réintègre un mot pour reprendre son apprentissage avec ses anciennes notes.")
+                    .font(.footnote).foregroundStyle(palette.muted).padding(.horizontal,16).padding(.vertical,10)
+            } else {
+                HStack {
+                    Menu {
+                        Button("Toutes") { filter = nil }
+                        ForEach(Learning.Phase.allCases,id:\.self) { phase in
+                            Button(phase.rawValue) { filter = phase }
+                        }
+                    } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
+                    Spacer()
+                    Picker("Trier",selection:$sort) {
+                        Text("Équilibré").tag(0)
+                        Text("Fréquence").tag(3)
+                        Text("Échéance").tag(1)
+                        Text("Ordre du Coran").tag(2)
+                    }.pickerStyle(.menu)
+                }.font(.footnote.weight(.medium)).padding(.horizontal,16).frame(minHeight:43)
+            }
             let items = visible
             if items.isEmpty {
                 if loading { ProgressView().frame(maxHeight:.infinity) }
@@ -578,12 +692,22 @@ private struct DeckBrowser:View {
                             Text(item.french).font(.subheadline.weight(.medium))
                             Text("\(reader.corpus.chapters[item.p.chapter-1].name) · \(item.p.verse) · \(item.count) \(item.count == 1 ? "occurrence" : "occurrences")").font(.caption2).foregroundStyle(palette.muted)
                             HStack(spacing:5) {
-                                Text(item.phase.rawValue)
-                                if let due = item.due { Text(due,style:.relative) }
+                                if let kind = words.category(item.p) { Text(kind.label) }
+                                if !restoring {
+                                    Text("·")
+                                    Text(item.phase.rawValue)
+                                    if let due = item.due { Text(due,style:.relative) }
+                                }
                             }.font(.caption2).foregroundStyle(palette.berry)
                         }
                         Spacer(minLength:0)
                         Text(item.arabic).font(.custom(Typeface.hafs,fixedSize:25))
+                        if restoring {
+                            Button { words.setAcquired(false,for:item.p) } label: {
+                                Image(systemName:"arrow.uturn.backward.circle")
+                                    .font(.title3).frame(width:44,height:44)
+                            }.buttonStyle(.borderless).accessibilityLabel("Réintégrer " + item.arabic)
+                        }
                     }.padding(.vertical,3)
                 }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
             }
@@ -605,7 +729,8 @@ private struct DeckBrowser:View {
             let word = book.verse(p.verse).words[p.index]
             list[p] = Entry(p:p,arabic:word.arabic,french:word.french,count:words.frequency(p),due:words.nextDate(p),phase:words.phase(p))
         }
-        rows = words.balanced(deck).compactMap { list[$0] }
+        let order = restoring ? deck : words.balanced(deck)
+        rows = order.compactMap { list[$0] }
         loading = false
     }
 }

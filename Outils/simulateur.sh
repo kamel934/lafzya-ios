@@ -39,6 +39,15 @@ capture() {
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+if [[ "${CAPTURES_VOCABULAIRE:-false}" == "true" ]]; then
+    capture Categories -PageTest -Cartes -Categories
+    capture Recto -PageTest -Cartes -Recto
+    capture Reponse -PageTest -Cartes -Carte
+    capture Explorer -PageTest -Cartes -Explorer
+    capture Cartes -PageTest -Cartes -DeckDemo
+    capture MotsAcquis -PageTest -Cartes -MotsAcquis
+    exit 0
+fi
 if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture Lecture -PageTest -Fixe
     capture Suivi -PageTest -Suivi

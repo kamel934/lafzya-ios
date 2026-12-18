@@ -100,6 +100,9 @@ struct PanelView: View {
             Section("À propos de Lafzya") {
                 Text("Lecture Hafs. Texte, annotations de tajwid et gloses françaises issus de la Quranic Universal Library. Police du Complexe du roi Fahd.")
                 Link("Traduction mot à mot · QUL", destination: URL(string: "https://qul.tarteel.ai/resources/translation/french-wbw-translation")!)
+                Link("Morphologie · QuranMorph",destination:URL(string:"https://sina.birzeit.edu/quran/")!)
+                Text("Diyam Akra, Tymaa Hammouda et Mustafa Jarrar, QuranMorph: Morphologically Annotated Quranic Corpus, SinaLab, université de Birzeit, 2025. Lafzya regroupe les catégories et les lemmes et les aligne sur le Moushaf.")
+                Link("Licence CC BY 4.0",destination:URL(string:"https://creativecommons.org/licenses/by/4.0/")!)
                 Text("Les sens mot à mot aident à apprendre le vocabulaire. Le français du verset suit Muhammad Hamidullah, via Quran.com, sans les notes. Le surlignage est une aide automatique et peut désigner une expression ou être approximatif.")
                 Text("* Trois gloses de travail à vérifier complètent les entrées absentes en 2:181, 8:6 et 13:37.")
             }.font(.subheadline)

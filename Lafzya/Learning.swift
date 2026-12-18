@@ -54,6 +54,8 @@ struct Timings: Decodable {
         let total: Int
     }
     private struct Store: Codable {
+        var categories: Set<Category>?
+        var acquired: [Int:Int]?
         var seen: [Int:Int] = [:]
         var cards: [Int:Card] = [:]
         var fast: [Int:Double]?
@@ -74,7 +76,7 @@ struct Timings: Decodable {
     private let groups: [Int:[Int]]
     private var previous: Store?
     var canUndo: Bool { previous != nil }
-    var session: [Position] { state.session ?? [] }
+    var session: [Position] { (state.session ?? []).filter(available) }
     var limit: Int { didSet { defaults.set(limit,forKey:"words.limit") } }
     var allowance: Int { max(0,limit - (state.newDay == Self.day(Date()) ? state.newWords?.count ?? 0 : 0)) }
     private(set) var saveFailed = false
@@ -98,6 +100,10 @@ struct Timings: Decodable {
         mode = defaults.string(forKey: "reading.mode").flatMap(MeaningMode.init(rawValue:))
             ?? (defaults.bool(forKey:"study.hideMeaning") ? .manual : .full)
         keepAudio = defaults.bool(forKey: "reading.keepClips")
+        // Les anciens profils conservent leurs révisions, y compris les particules.
+        if state.categories == nil {
+            state.categories = state.cards.isEmpty ? Category.core : Category.all
+        }
     }
 
     @ObservationIgnored private var pendingWords = 0
@@ -130,14 +136,18 @@ struct Timings: Decodable {
 
     func term(_ p: Position) -> Int { terms[p.order] ?? p.order }
     private func solid(_ key: Int) -> Bool {
+        if state.acquired?[key] != nil { return true }
         guard let card = state.cards[key] else { return false }
         return card.reps >= 2 && card.stability >= 3 && card.due > Date()
     }
     func learned(_ p: Position) -> Bool { solid(term(p)) }
     var seenCount: Int { state.seen.count }
-    var knownCount: Int { state.cards.keys.filter(solid).count }
+    private var known: Set<Int> {
+        Set(state.cards.keys.filter(solid)).union((state.acquired ?? [:]).keys)
+    }
+    var knownCount: Int { known.count }
     var coverage: Double {
-        let n = state.cards.keys.filter(solid).reduce(0) { $0 + (groups[$1]?.count ?? 1) }
+        let n = known.reduce(0) { $0 + (groups[$1]?.count ?? 1) }
         return Double(n) / Double(max(1, index.total))
     }
     // Les occurrences sont pondérées par leur présence effective dans la sourate.
@@ -158,7 +168,7 @@ struct Timings: Decodable {
     }
 
     var difficult: [Position] {
-        state.cards.keys.filter { difficulty($0) >= 2 }.sorted {
+        state.cards.keys.filter { difficulty($0) >= 2 && available(position(for:$0)) }.sorted {
             let a = difficulty($0), b = difficulty($1)
             return a == b ? $0 < $1 : a > b
         }.map { .occurrence(state.seen[$0] ?? $0) }
@@ -166,7 +176,7 @@ struct Timings: Decodable {
 
     var due: [Position] {
         let now = Date()
-        return state.cards.filter { $0.value.due <= now }.sorted { $0.value.due < $1.value.due }
+        return state.cards.filter { $0.value.due <= now && available(position(for:$0.key)) }.sorted { $0.value.due < $1.value.due }
             .map { Position.occurrence(state.seen[$0.key] ?? $0.key) }
     }
     func encounter(_ positions: [Position]) {
@@ -188,7 +198,8 @@ struct Timings: Decodable {
     // Les identifiants de révision restent ceux des formes en contexte.
     // Les familles ne servent qu’à espacer les nouveautés qui se ressemblent.
     private struct Vocabulary: Decodable {
-        let tools, empty: Set<Int>
+        let categories: [Int:[UInt8]]
+        let empty: Set<Int>
         let families: [[Int]]
     }
     private let directory: URL
@@ -196,7 +207,7 @@ struct Timings: Decodable {
         let url = directory.appendingPathComponent("vocabulary.json")
         guard let data = try? Data(contentsOf: url),
               let index = try? JSONDecoder().decode(Vocabulary.self, from: data) else {
-            return Vocabulary(tools: [], empty: [], families: [])
+            return Vocabulary(categories: [:], empty: [], families: [])
         }
         return index
     }()
@@ -208,7 +219,71 @@ struct Timings: Decodable {
         return ids
     }()
 
-    func isFunctionWord(_ p: Position) -> Bool { vocabulary.tools.contains(term(p)) }
+    enum Category: UInt8, Codable, CaseIterable {
+        case verb = 1, noun, adjective, adverb, particle, pronoun, proper, letters
+        static let core: Set<Category> = [.verb, .noun, .adjective, .adverb]
+        static let all = Set(allCases)
+        var label: String {
+            switch self {
+            case .verb: return "Verbe"
+            case .noun: return "Nom"
+            case .adjective: return "Adjectif"
+            case .adverb: return "Adverbe"
+            case .particle: return "Particule"
+            case .pronoun: return "Pronom"
+            case .proper: return "Nom propre"
+            case .letters: return "Lettres isolées"
+            }
+        }
+        var plural: String {
+            switch self {
+            case .proper: return "Noms propres"
+            case .letters: return label
+            default: return label + "s"
+            }
+        }
+    }
+
+    var categories: Set<Category> { state.categories ?? Category.core }
+    func selectCategories(_ selection: Set<Category>) {
+        guard !selection.isEmpty else { return }
+        previous = nil
+        state.categories = selection
+        persist()
+    }
+    func category(_ p: Position) -> Category? {
+        guard let row = vocabulary.categories[p.key], row.indices.contains(p.index) else { return nil }
+        return Category(rawValue: row[p.index])
+    }
+    var acquired: [Position] {
+        (state.acquired ?? [:]).values.sorted().map(Position.occurrence)
+    }
+    func isAcquired(_ p: Position) -> Bool { state.acquired?[term(p)] != nil }
+    func available(_ p: Position) -> Bool {
+        guard !isAcquired(p), hasTranslation(p) else { return false }
+        guard let kind = category(p) else { return vocabulary.categories.isEmpty }
+        return categories.contains(kind)
+    }
+    // Une carte partagée entre plusieurs paquets garde sa note et son échéance.
+    // Ne jamais assimiler toute la famille d’un verbe à une forme déjà connue.
+    func setAcquired(_ value: Bool, for p: Position) {
+        let k = term(p)
+        guard value != isAcquired(p) else { return }
+        previous = state
+        if state.acquired == nil { state.acquired = [:] }
+        state.acquired?[k] = value ? p.order : nil
+        persist()
+    }
+    private func position(for k: Int) -> Position {
+        .occurrence(state.seen[k] ?? k)
+    }
+
+    func isFunctionWord(_ p: Position) -> Bool {
+        switch category(p) {
+        case .particle, .pronoun, .letters: return true
+        default: return false
+        }
+    }
     func hasTranslation(_ p: Position) -> Bool { !vocabulary.empty.contains(term(p)) }
 
     func balanced(_ deck: [Position], freshOnly: Bool = false, shuffle: Bool = false) -> [Position] {
@@ -225,7 +300,7 @@ struct Timings: Decodable {
         var pending = deck.filter { p in
             let k = term(p)
             return p.verse > 0 && (!freshOnly || state.cards[k] == nil) &&
-                hasTranslation(p) && used.insert(k).inserted
+                available(p) && used.insert(k).inserted
         }
         if shuffle {
             pending.shuffle()
@@ -289,7 +364,10 @@ struct Timings: Decodable {
         var used = Set<Int>()
         var free = allowance
         let allowed = deck.map { Dictionary($0.map { (term($0),$0) },uniquingKeysWith:{ a,_ in a }) }
-        let other = session.filter { allowed != nil && allowed?[term($0)] == nil }
+        let other = (state.session ?? []).filter { p in
+            if !available(p) { return state.cards[term(p)] != nil && allowed?[term(p)] == nil }
+            return allowed != nil && allowed?[term(p)] == nil
+        }
         // Les anciennes nouveautés non notées doivent repasser par le tri.
         let retained = session.filter { deck == nil || state.cards[term($0)] != nil }
         let queue = (due + retained + new).compactMap { p -> Position? in
@@ -298,7 +376,7 @@ struct Timings: Decodable {
         }
         state.session = queue.filter { p in
             let k = term(p)
-            guard used.insert(k).inserted else { return false }
+            guard available(p), used.insert(k).inserted else { return false }
             if state.cards[k] != nil { return true }
             guard free > 0 else { return false }
             free -= 1
@@ -314,6 +392,7 @@ struct Timings: Decodable {
     }
     func phase(_ p:Position,now:Date = Date()) -> Phase {
         let k = term(p)
+        if isAcquired(p) { return .solid }
         guard let card = state.cards[k] else { return .fresh }
         if card.due <= now { return .review }
         if session.contains(where:{ term($0) == k }) { return .learning }
@@ -330,12 +409,12 @@ struct Timings: Decodable {
         var result = DeckCount()
         let pending = Set(session.map(term))
         let cap = allowance
-        for p in positions {
+        for p in positions where available(p) {
             let k = term(p)
             if let card = state.cards[k] {
                 if card.due <= now { result.review += 1 }
                 else if pending.contains(k) { result.learning += 1 }
-            } else if result.fresh < cap && hasTranslation(p) { result.fresh += 1 }
+            } else if result.fresh < cap { result.fresh += 1 }
         }
         return result
     }
@@ -348,7 +427,7 @@ struct Timings: Decodable {
         for row in atlas.pages {
             for region in row where keys.contains(region.position.key) {
                 let p = region.position
-                if p.verse > 0 && used.insert(term(p)).inserted { result.append(p) }
+                if p.verse > 0 && available(p) && used.insert(term(p)).inserted { result.append(p) }
             }
         }
         return result
@@ -357,13 +436,13 @@ struct Timings: Decodable {
     func dailyDeck(_ priority:[Position], fallback:[Position]) -> [Position] {
         var used = Set<Int>()
         let extra = session.filter { nextDate($0) != nil }
-        return ((priority.isEmpty ? fallback : priority) + due + extra).filter { used.insert(term($0)).inserted }
+        return ((priority.isEmpty ? fallback : priority) + due + extra).filter { available($0) && used.insert(term($0)).inserted }
     }
 
     func forecast(now:Date = Date(),calendar:Calendar = .current) -> [Int] {
         let start = calendar.startOfDay(for:now)
         var buckets = Array(repeating:0,count:7)
-        for card in state.cards.values {
+        for (k,card) in state.cards where available(position(for:k)) {
             let day = calendar.startOfDay(for:card.due)
             let i = max(0,calendar.dateComponents([.day],from:start,to:day).day ?? 0)
             if i < buckets.count { buckets[i] += 1 }
@@ -405,7 +484,7 @@ struct Timings: Decodable {
         state.difficultyPoints?[k] = score > 0 ? score : nil
         state.cards[k] = updated.card
         state.seen[k] = p.order
-        state.session = session.filter { term($0) != k }
+        state.session = (state.session ?? []).filter { term($0) != k }
         if updated.card.due.timeIntervalSince(now) <= 600 { state.session?.append(p) }
         persist()
     }
@@ -414,14 +493,15 @@ struct Timings: Decodable {
     func dailyWords(priority: [Position], fallback: [Position], now: Date = Date()) -> [Position] {
         let day = Self.day(now)
         if state.day != day { state.today = []; state.day = day }
+        state.today = state.today.filter { available(.occurrence($0)) }
         if state.today.count < 3 {
             var used = Set(state.today.map { term(.occurrence($0)) })
             let seen = state.seen.values.sorted().map(Position.occurrence)
-            for p in priority + seen + fallback where p.verse > 0 {
+            for p in priority + seen + fallback where p.verse > 0 && available(p) {
                 let key = term(p)
                 if let card = state.cards[key], card.due > now { continue }
                 if !used.insert(key).inserted { continue }
-                let other = groups[key]?.first { $0/1000 != p.key }
+                let other = groups[key]?.first { $0/1000 != p.key && available(.occurrence($0)) }
                 state.today.append(other ?? p.order)
                 if state.today.count == 3 { break }
             }
@@ -454,6 +534,9 @@ struct WordRound {
     private var index = 0
     private var recovered = 0
     private var lastHit: Bool?
+    private var lastAcquired = false
+    private(set) var skipped = 0
+    private var skippedRetries = 0
 
     init(_ positions:[Position] = [], free:Bool = false) {
         cards = positions
@@ -468,10 +551,20 @@ struct WordRound {
     }
     var progress: Int { retrying ? index - size : index }
     var total: Int { retrying ? retries.count : size }
-    var firstTry: Int { min(index,size) - retries.count }
+    var firstTry: Int { min(index,size) - retries.count - skipped + skippedRetries }
     var secondTry: Int { recovered }
-    var missed: Int { retries.count - recovered }
-    var canUndo: Bool { lastHit != nil }
+    var missed: Int { retries.count - recovered - skippedRetries }
+    var canUndo: Bool { lastHit != nil || lastAcquired }
+
+    mutating func markAcquired(learning: Learning) {
+        guard let p = current else { return }
+        learning.setAcquired(true, for:p)
+        lastAcquired = true
+        lastHit = nil
+        skipped += 1
+        if index >= size { skippedRetries += 1 }
+        index += 1
+    }
 
     mutating func answer(_ grade:Grade, learning:Learning, now:Date = Date()) {
         guard let p = current else { return }
@@ -480,11 +573,20 @@ struct WordRound {
             if !free { learning.grade(p,grade,now:now) }
             if !hit { retries.append(p) }
         } else if hit { recovered += 1 }
+        lastAcquired = false
         lastHit = hit
         index += 1
     }
 
     mutating func undo(learning:Learning) {
+        if lastAcquired {
+            learning.undo()
+            index -= 1
+            if index >= size { skippedRetries -= 1 }
+            skipped -= 1
+            lastAcquired = false
+            return
+        }
         guard let hit = lastHit else { return }
         index -= 1
         if index < size {
@@ -544,7 +646,7 @@ extension Reader {
             guard let book, book.contains(start) else { continue }
             for i in book.verse(start.verse).words.indices {
                 let p = Position(chapter: start.chapter, verse: start.verse, index: i)
-                guard used.insert(learning.term(p)).inserted else { continue }
+                guard learning.available(p), used.insert(learning.term(p)).inserted else { continue }
                 positions.append(p)
                 if positions.count == limit { return positions }
             }

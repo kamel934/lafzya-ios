@@ -1383,6 +1383,7 @@ do {
     defer { defaults.removePersistentDomain(forName:name) }
     let dir = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
     let vocabulary = Learning(defaults:defaults,directory:dir)
+    vocabulary.selectCategories(Learning.Category.all)
     func packet(_ chapters:ClosedRange<Int>) -> [Position] {
         let keys = chapters.flatMap { chapter in
             (1...corpus.chapters[chapter-1].count).map { chapter * 1000 + $0 }
@@ -1427,4 +1428,52 @@ do {
     precondition(batch.count == 30 && batch.filter(vocabulary.isFunctionWord).count == 6)
     precondition(vocabulary.balanced(amma,shuffle:true).prefix(10).filter(vocabulary.isFunctionWord).count == 2)
     print("OK — diversité, anciennes files, échéances et limites de 1 à 30 nouveautés.")
+}
+
+do {
+    let name = "Lafzya-Morph-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName:name)!
+    defer { defaults.removePersistentDomain(forName:name) }
+    let dir = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
+    let w = Learning(defaults:defaults,directory:dir)
+    let all = corpus.mushaf.pages.flatMap { $0.map(\.position) }.filter { $0.verse > 0 }
+    precondition(all.count == 77432 && all.allSatisfy { w.category($0) != nil })
+    precondition(Set(all.compactMap(w.category)) == Learning.Category.all)
+    precondition(w.categories == Learning.Category.core)
+    let fire = Position.occurrence(111003001), shared = Position.occurrence(71025004)
+    let verb = Position.occurrence(1005001)
+    precondition(w.category(fire) == .noun && w.category(verb) == .verb)
+    precondition(w.category(.occurrence(1001001)) == .proper && w.category(.occurrence(1001002)) == .adjective)
+    precondition(w.category(.occurrence(2181002)) == .adverb && w.category(.occurrence(2181003)) == .particle)
+    precondition(w.category(.occurrence(2181004)) == .verb && w.category(.occurrence(8006005)) == .verb)
+    precondition(w.category(.occurrence(13037008)) == .pronoun && w.category(.occurrence(13037009)) == .verb)
+    w.selectCategories([.verb])
+    w.selectCategories([])
+    precondition(w.balanced([verb,fire]) == [verb] && w.counts([verb,fire]).fresh == 1)
+    precondition(Learning(defaults:defaults,directory:dir).categories == [.verb])
+    w.selectCategories([.verb,.noun])
+    w.beginDeck([fire,verb])
+    var run = WordRound([fire,verb])
+    run.markAcquired(learning:w)
+    precondition(w.acquired == [fire] && w.learned(shared) && !w.available(shared))
+    precondition(w.knownCount == 1 && w.coverage > 0 && w.allowance == 5 && run.firstTry == 0)
+    precondition(w.session == [verb] && run.current == verb && run.skipped == 1)
+    precondition(w.balanced([shared,verb],shuffle:true) == [verb])
+    run.undo(learning:w)
+    precondition(w.acquired.isEmpty && run.current == fire && w.knownCount == 0)
+    run.answer(.again,learning:w,now:Date().addingTimeInterval(-120))
+    let due = w.nextDate(fire)
+    precondition(w.due == [fire])
+    w.selectCategories([.verb])
+    precondition(w.due.isEmpty && w.forecast().first == 0 && w.difficult.isEmpty)
+    w.selectCategories(.init([.noun,.verb]))
+    run.answer(.good,learning:w)
+    precondition(run.retrying && run.current == fire)
+    run.markAcquired(learning:w)
+    precondition(run.current == nil && run.missed == 0 && run.firstTry == 1 && run.skipped == 1)
+    let copy = Learning(defaults:defaults,directory:dir)
+    precondition(copy.isAcquired(shared) && copy.due.isEmpty && copy.difficult.isEmpty)
+    copy.setAcquired(false,for:shared)
+    precondition(copy.nextDate(fire) == due && copy.due == [fire] && copy.difficult == [fire])
+    print("OK — QuranMorph, 77 432 positions, catégories, acquis partagés, annulation et restauration FSRS.")
 }
