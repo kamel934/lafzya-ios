@@ -200,7 +200,7 @@ struct WordCardsHome: View {
                 VStack(alignment:.leading,spacing:6) {
                     Stepper("\(words.limit) nouveautés par jour",value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30)
                         .font(.subheadline.weight(.medium))
-                    Text("La limite est partagée entre les paquets. Les révisions passent avant les nouveaux mots, triés par fréquence.")
+                    Text("La limite est commune à tous les paquets. Après les révisions, tu découvres des mots fréquents et variés, avec en général un mot-outil sur cinq.")
                         .font(.footnote).foregroundStyle(palette.muted)
                     Text("Un oubli ou deux notes « Difficile » placent le mot dans les mots difficiles. Les bonnes réponses le font sortir progressivement. Les essais libres et la deuxième chance ne changent aucune note.")
                         .font(.footnote).foregroundStyle(palette.muted)
@@ -335,11 +335,7 @@ struct WordCardsHome: View {
         guard !positions.isEmpty else { return }
         deckTitle = title
         let selected = Set(positions.map(words.term))
-        let new = positions.filter { words.nextDate($0) == nil }.sorted {
-            let a = words.frequency($0), b = words.frequency($1)
-            return a == b ? $0.order < $1.order : a > b
-        }
-        words.beginCards(Array(new.prefix(words.allowance)),deck:positions)
+        words.beginDeck(positions)
         let queue = words.session.filter { selected.contains(words.term($0)) }
         let now = Date()
         let ready = queue.filter { (words.nextDate($0) ?? .distantPast) <= now }
@@ -352,7 +348,7 @@ struct WordCardsHome: View {
         guard !positions.isEmpty else { return }
         deckTitle = title
         deck = positions
-        round = WordRound(Array(positions.shuffled().prefix(10)),free:true)
+        round = WordRound(Array(words.balanced(positions,shuffle:true).prefix(10)),free:true)
         revealed = nil
         started = true
     }
@@ -550,6 +546,7 @@ private struct DeckBrowser:View {
         }
         if sort == 1 { return results.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) } }
         if sort == 2 { return results.sorted { $0.p.order < $1.p.order } }
+        if sort == 3 { return results.sorted { $0.count > $1.count } }
         return results
     }
 
@@ -564,7 +561,8 @@ private struct DeckBrowser:View {
                 } label: { Label(filter?.rawValue ?? "Toutes",systemImage:"line.3.horizontal.decrease") }
                 Spacer()
                 Picker("Trier",selection:$sort) {
-                    Text("Fréquence").tag(0)
+                    Text("Équilibré").tag(0)
+                    Text("Fréquence").tag(3)
                     Text("Échéance").tag(1)
                     Text("Ordre du Coran").tag(2)
                 }.pickerStyle(.menu)
@@ -595,7 +593,7 @@ private struct DeckBrowser:View {
     }
 
     @MainActor private func load() async {
-        var list = [Entry]()
+        var list = [Position:Entry]()
         var current:Reading?
         for p in deck.sorted(by:{ $0.order < $1.order }) {
             if current?.chapter.id != p.chapter {
@@ -605,9 +603,9 @@ private struct DeckBrowser:View {
             }
             guard let book = current, book.contains(p) else { continue }
             let word = book.verse(p.verse).words[p.index]
-            list.append(Entry(p:p,arabic:word.arabic,french:word.french,count:words.frequency(p),due:words.nextDate(p),phase:words.phase(p)))
+            list[p] = Entry(p:p,arabic:word.arabic,french:word.french,count:words.frequency(p),due:words.nextDate(p),phase:words.phase(p))
         }
-        rows = list.sorted { $0.count > $1.count }
+        rows = words.balanced(deck).compactMap { list[$0] }
         loading = false
     }
 }

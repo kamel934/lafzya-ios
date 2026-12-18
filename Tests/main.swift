@@ -769,7 +769,7 @@ do {
         }
         let words = book.learning
         words.limit = 2
-        let positions = words.newCards(eligible:Set(plan.target(corpus)))
+        let positions = words.balanced(words.deck(in:corpus.mushaf,keys:Set(plan.target(corpus))),freshOnly:true)
         precondition(positions.count == 2)
         words.beginCards(positions)
         let card = positions[0]
@@ -1375,4 +1375,56 @@ do {
     precondition(turns == 3 && course.today!.complete && course.completed == 6)
     precondition(study.memorized == known.union([114001,114002]))
     print("OK — validation masquée, six versets suivis, trois passages et deux changements de sourate.")
+}
+
+do {
+    let name = "Lafzya-Vocabulary-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName:name)!
+    defer { defaults.removePersistentDomain(forName:name) }
+    let dir = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
+    let vocabulary = Learning(defaults:defaults,directory:dir)
+    func packet(_ chapters:ClosedRange<Int>) -> [Position] {
+        let keys = chapters.flatMap { chapter in
+            (1...corpus.chapters[chapter-1].count).map { chapter * 1000 + $0 }
+        }
+        return vocabulary.deck(in:corpus.mushaf,keys:Set(keys))
+    }
+    let amma = packet(78...114)
+    for range in [78...114,67...77,111...111,1...1,2...2,103...103] {
+        let deck = packet(range)
+        let list = vocabulary.balanced(deck)
+        let fresh = vocabulary.balanced(deck + deck,freshOnly:true)
+        precondition(fresh.count == 5 && fresh == Array(list.prefix(5)))
+        precondition(!fresh.prefix(4).contains(where:vocabulary.isFunctionWord))
+        precondition(vocabulary.isFunctionWord(fresh[4]))
+        precondition(Set(list.map(vocabulary.term)).count == deck.filter(vocabulary.hasTranslation).count)
+        let sample = try fresh.map { p in try corpus.read(p.chapter).verse(p.verse).words[p.index].arabic }
+        print("Vocabulaire \(range) — \(sample.joined(separator:" · "))")
+    }
+    let first = vocabulary.balanced(amma,freshOnly:true)
+    let tools = Array(amma.filter(vocabulary.isFunctionWord).prefix(10))
+    precondition(vocabulary.balanced(tools,freshOnly:true).count == 5)
+    let missing = Position.occurrence(2027004)
+    precondition(vocabulary.balanced([missing]).isEmpty && vocabulary.counts([missing]).ready == 0)
+    // Une séance ouverte avant la mise à jour contient des mots-outils non notés.
+    vocabulary.beginCards(Array(tools.prefix(5)),deck:amma)
+    let resumed = Learning(defaults:defaults,directory:dir)
+    resumed.beginDeck(amma)
+    precondition(resumed.session == first)
+    resumed.grade(first[0],.good)
+    resumed.beginDeck(amma)
+    precondition(resumed.allowance == 4 && resumed.session.filter { resumed.nextDate($0) == nil } == Array(first.dropFirst()))
+    resumed.grade(tools[1],.again,now:Date().addingTimeInterval(-120))
+    resumed.beginDeck(amma)
+    precondition(resumed.session.first == tools[1] && resumed.phase(tools[1]) == .review)
+    // À une nouveauté par jour le cinquième jour garde sa place pour la grammaire.
+    vocabulary.limit = 1
+    let past = Date().addingTimeInterval(-172800)
+    for p in first.prefix(4) { vocabulary.grade(p,.easy,now:past) }
+    precondition(vocabulary.balanced(amma,freshOnly:true) == [first[4]])
+    vocabulary.limit = 30
+    let batch = vocabulary.balanced(amma,freshOnly:true)
+    precondition(batch.count == 30 && batch.filter(vocabulary.isFunctionWord).count == 6)
+    precondition(vocabulary.balanced(amma,shuffle:true).prefix(10).filter(vocabulary.isFunctionWord).count == 2)
+    print("OK — diversité, anciennes files, échéances et limites de 1 à 30 nouveautés.")
 }

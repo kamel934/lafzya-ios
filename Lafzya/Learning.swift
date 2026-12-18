@@ -83,6 +83,7 @@ struct Timings: Decodable {
 
     init(defaults: UserDefaults, directory: URL) {
         self.defaults = defaults
+        self.directory = directory
         limit = min(30,max(1,defaults.object(forKey:"words.limit") as? Int ?? 5))
         file = defaults === UserDefaults.standard
             ? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -184,19 +185,97 @@ struct Timings: Decodable {
         return WordSchedule.next(state.cards[k],fast:state.fast?[k],grade:grade,now:now).card.due
     }
 
-    func newCards(eligible: Set<Int>) -> [Position] {
-        let matched = groups.compactMap { key, list -> (Position,Int)? in
-            guard state.cards[key] == nil, let occurrence = list.first(where:{ eligible.contains($0/1000) }) else { return nil }
-            return (.occurrence(occurrence),list.count)
-        }.sorted { $0.1 == $1.1 ? $0.0.order < $1.0.order : $0.1 > $1.1 }
-        var used = Set<Int>(), result = [Position]()
-        let tail = state.seen.values.sorted().map(Position.occurrence)
-        for p in matched.map(\.0) + tail {
-            if result.count >= allowance { break }
-            let key = term(p)
-            if state.cards[key] == nil && p.verse > 0 && used.insert(key).inserted { result.append(p) }
+    // Les identifiants de révision restent ceux des formes en contexte.
+    // Les familles ne servent qu’à espacer les nouveautés qui se ressemblent.
+    private struct Vocabulary: Decodable {
+        let tools, empty: Set<Int>
+        let families: [[Int]]
+    }
+    private let directory: URL
+    @ObservationIgnored private lazy var vocabulary: Vocabulary = {
+        let url = directory.appendingPathComponent("vocabulary.json")
+        guard let data = try? Data(contentsOf: url),
+              let index = try? JSONDecoder().decode(Vocabulary.self, from: data) else {
+            return Vocabulary(tools: [], empty: [], families: [])
+        }
+        return index
+    }()
+    @ObservationIgnored private lazy var families: [Int:Int] = {
+        var ids = [Int:Int]()
+        for group in vocabulary.families {
+            for id in group { ids[id] = group.first }
+        }
+        return ids
+    }()
+
+    func isFunctionWord(_ p: Position) -> Bool { vocabulary.tools.contains(term(p)) }
+    func hasTranslation(_ p: Position) -> Bool { !vocabulary.empty.contains(term(p)) }
+
+    func balanced(_ deck: [Position], freshOnly: Bool = false, shuffle: Bool = false) -> [Position] {
+        let today = state.newDay == Self.day(Date()) ? state.newWords ?? [] : []
+        var used = Set<Int>()
+        var seenFamilies = Set<Int>()
+        if freshOnly {
+            for k in today { seenFamilies.insert(families[k] ?? k) }
+        }
+        var introduced = Set<Int>()
+        if freshOnly {
+            for k in state.cards.keys { introduced.insert(families[k] ?? k) }
+        }
+        var pending = deck.filter { p in
+            let k = term(p)
+            return p.verse > 0 && (!freshOnly || state.cards[k] == nil) &&
+                hasTranslation(p) && used.insert(k).inserted
+        }
+        if shuffle {
+            pending.shuffle()
+        } else {
+            // Freiner les variantes des jours précédents sans les repousser
+            // derrière les milliers de mots qui n'apparaissent qu'une fois.
+            pending = pending.map { p -> (Position, Double) in
+                let k = term(p)
+                let weight = introduced.contains(families[k] ?? k) ? 0.02 : 1.0
+                return (p, Double(frequency(p)) * weight)
+            }.sorted { a, b in
+                a.1 == b.1 ? a.0.order < b.0.order : a.1 > b.1
+            }.map { $0.0 }
+        }
+
+        // Les variantes déjà rencontrées reviennent après les formes distinctes.
+        var content = [Position](), tools = [Position]()
+        var otherContent = [Position](), otherTools = [Position]()
+        for p in pending {
+            let k = term(p)
+            let first = seenFamilies.insert(families[k] ?? k).inserted
+            if isFunctionWord(p) {
+                if first { tools.append(p) } else { otherTools.append(p) }
+            } else {
+                if first { content.append(p) } else { otherContent.append(p) }
+            }
+        }
+        content += otherContent
+        tools += otherTools
+
+        // Une place sur cinq pour les mots-outils. Le rythme continue même
+        // avec une limite de 1 carte/jour ou lorsqu’on change de paquet.
+        let offset = freshOnly ? state.cards.count : 0
+        var result = [Position]()
+        var i = 0, j = 0
+        let cap = freshOnly ? min(allowance, pending.count) : pending.count
+        while result.count < cap {
+            if i == content.count || (j < tools.count && (offset + result.count) % 5 == 4) {
+                result.append(tools[j])
+                j += 1
+            } else {
+                result.append(content[i])
+                i += 1
+            }
         }
         return result
+    }
+
+    func beginDeck(_ positions: [Position]) {
+        beginCards(balanced(positions, freshOnly: true), deck: positions)
     }
 
     func beginCards(_ new: [Position], deck: [Position]? = nil) {
@@ -205,7 +284,9 @@ struct Timings: Decodable {
         var free = allowance
         let allowed = deck.map { Dictionary($0.map { (term($0),$0) },uniquingKeysWith:{ a,_ in a }) }
         let other = session.filter { allowed != nil && allowed?[term($0)] == nil }
-        let queue = (due + session + new).compactMap { p -> Position? in
+        // Les anciennes nouveautés non notées doivent repasser par le tri.
+        let retained = session.filter { deck == nil || state.cards[term($0)] != nil }
+        let queue = (due + retained + new).compactMap { p -> Position? in
             if let allowed { return allowed[term(p)] }
             return p
         }
@@ -248,7 +329,7 @@ struct Timings: Decodable {
             if let card = state.cards[k] {
                 if card.due <= now { result.review += 1 }
                 else if pending.contains(k) { result.learning += 1 }
-            } else if result.fresh < cap { result.fresh += 1 }
+            } else if result.fresh < cap && hasTranslation(p) { result.fresh += 1 }
         }
         return result
     }
