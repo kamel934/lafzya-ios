@@ -214,7 +214,9 @@ import AVFAudio
             } else if args.contains("-Suivi") {
                 if args.contains("-Long") { reader.open(2, at: Position(chapter: 2, verse: 282, index: 60)) }
                 reader.study.begin(at: reader.position, temporary:true)
-                for region in reader.corpus.mushaf.pages[reader.page-1] where region.position.verse > 0 && region.position.order <= reader.position.order {
+                for region in reader.corpus.mushaf.pages[reader.page-1]
+                    where region.position.chapter == reader.position.chapter &&
+                          region.position.verse > 0 && region.position.order <= reader.position.order {
                     if let book = try? reader.corpus.read(region.position.chapter) {
                         reader.study.follow(region.position,spanStart:nil,in:book)
                     }

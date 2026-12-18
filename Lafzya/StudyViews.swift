@@ -102,6 +102,7 @@ struct ChapterHistory: View {
         archive = study.chapterHistory(chapter.id,in:reader.corpus.mushaf)
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-HistoriqueSourate"), let book {
+            showLive = true
             archive = [3,2,4,1,2,1,0,2,0,1,0,0].enumerated().compactMap { offset,n in
                 var sample = Attempt()
                 sample.started = Date().addingTimeInterval(-Double(12-offset)*86400)
@@ -118,6 +119,17 @@ struct ChapterHistory: View {
             }
         }
         #endif
+    }
+
+    // Une séance sans faute reste aussi lisible que les séances dépliables.
+    @ViewBuilder private func errorControl<Content:View>(_ item:ChapterSummary, expanded:Binding<Bool>,
+                                                         @ViewBuilder label:() -> Content) -> some View {
+        if item.errors.isEmpty {
+            label()
+        } else {
+            Button { expanded.wrappedValue.toggle() } label: { label() }
+                .accessibilityValue(expanded.wrappedValue ? "Détails affichés" : "Détails masqués")
+        }
     }
 
     private func liveCard(_ item:ChapterSummary) -> some View {
@@ -139,14 +151,14 @@ struct ChapterHistory: View {
                 }.frame(width:80,height:80).accessibilityLabel("Précision \(item.rate)")
             }
             Divider()
-            Button { showLive.toggle() } label: {
+            errorControl(item, expanded:$showLive) {
                 HStack {
                     Text(item.errorCount).foregroundStyle(palette.berry)
                     Spacer()
                     Text(item.average + " / page")
                     if !item.errors.isEmpty { Image(systemName:showLive ? "chevron.up" : "chevron.down") }
-                }.font(.subheadline.bold()).contentShape(Rectangle())
-            }.disabled(item.errors.isEmpty)
+                }.font(.subheadline.bold()).frame(minHeight:40).contentShape(Rectangle())
+            }
             if showLive { details(item.errors) }
         }.padding(16).lafzyaCard(palette)
     }
@@ -154,7 +166,7 @@ struct ChapterHistory: View {
     private func row(_ item:ChapterSummary) -> some View {
         let open = expanded == item.id
         return VStack(alignment:.leading,spacing:10) {
-            Button { expanded = open ? nil : item.id } label: {
+            errorControl(item, expanded:Binding(get:{ open },set:{ expanded = $0 ? item.id : nil })) {
                 HStack(spacing:10) {
                     VStack(alignment:.leading,spacing:5) {
                         Text(item.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier:"fr_FR"))))
@@ -173,7 +185,7 @@ struct ChapterHistory: View {
                         Image(systemName:item.score == nil ? "minus" : "checkmark").font(.caption)
                     }
                 }.contentShape(Rectangle())
-            }.disabled(item.errors.isEmpty)
+            }
             if open { details(item.errors) }
         }.padding(14).lafzyaCard(palette,radius:16)
     }
