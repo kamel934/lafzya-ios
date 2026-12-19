@@ -181,6 +181,10 @@ import AVFAudio
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
+            if args.contains("-VerifyVoice") {
+                Task { await voice.verifyVoice(in: reader.corpus.mushaf.pdf.deletingLastPathComponent()) }
+                return
+            }
             guard args.contains("-PageTest") else { return }
             reader.tajwid = !args.contains("-SansTajwid")
             reader.night = args.contains("-Nuit")

@@ -64,9 +64,9 @@ Les fichiers sources sont mis en cache dans `.cache`. Les empreintes SHA-256 son
 
 ## Suivi vocal sur l’appareil
 
-- [Tilawa 2.4.0](https://github.com/yazinsai/tilawa/tree/v2.4.0/packages/tilawa-swift), SDK Swift sous licence MIT, avec ONNX Runtime 1.24.3. Les références du code et du modèle sont figées dans le projet.
-- [Tilawa (tilawa.dev)](https://tilawa.dev/), modèle V3 Lite `tilawa-v3-lite-c16-l256-int8@1` distribué sans modification sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Fiche et sources d’entraînement](https://github.com/yazinsai/tilawa/blob/v2.4.0/docs/model-card.md). [Attributions intégrées](Lafzya/Corpus/Voice/Credits.txt).
-- [Référence phonétique v3](https://github.com/yazinsai/tilawa/blob/v2.4.0/packages/tilawa-core/assets/ref-v3.json) fournie telle quelle par Tilawa, texte de [Tanzil](https://tanzil.net/). Les références de mots du moteur commencent à 1. Les mots 3 et 4 de 37:130 correspondent à une seule zone tactile dans cette édition.
+- [Tilawa 2.5.1](https://github.com/yazinsai/tilawa/tree/v2.5.1/packages/tilawa-swift), SDK Swift sous licence MIT, avec ONNX Runtime 1.24.3. Les références du code et du modèle sont figées dans le projet.
+- [Tilawa (tilawa.dev)](https://tilawa.dev/), suivi V3 Lite `tilawa-v3-lite-c16-l256-int8@1` et vérificateur V5 `tilawa-v5-word-microscope-int8@1`, distribués sans modification sous [licence MIT](https://github.com/yazinsai/tilawa/blob/v2.5.1/NOTICE.md). [Fiche et sources d’entraînement](https://github.com/yazinsai/tilawa/blob/v2.5.1/docs/model-card.md). [Attributions intégrées](Lafzya/Corpus/Voice/Credits.txt).
+- [Référence phonétique v3](https://github.com/yazinsai/tilawa/blob/v2.5.1/packages/tilawa-core/assets/ref-v3.json) fournie telle quelle par Tilawa, texte de [Tanzil](https://tanzil.net/). Les références de mots du moteur commencent à 1. Les mots 3 et 4 de 37:130 correspondent à une seule zone tactile dans cette édition.
 - Essais de recherche libre sur les enregistrements de [Quran.com](https://api.quran.com/api/v4/verses/by_key/71:7?audio=7) et [EveryAyah](https://everyayah.com/data/). Les extraits d’essai ne sont pas inclus dans l’application.
 
 ## Révisions et recherche

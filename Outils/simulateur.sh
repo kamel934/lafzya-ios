@@ -28,6 +28,21 @@ xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_F
 sleep 15
 xcrun simctl io "$device" screenshot "$out/Accueil.png"
 xcrun simctl terminate "$device" "$bundle"
+if [[ "${VERIFIER_VOIX:-false}" == "true" ]]; then
+    docs="$(xcrun simctl get_app_container "$device" "$bundle" data)/Documents"
+    cp "$RUNNER_TEMP/Build/SourcePackages/checkouts/tilawa/web/frontend/e2e/fixtures/multi_036_001_005.wav" "$docs/voice.wav"
+    xcrun simctl launch "$device" "$bundle" -welcomeCompleted YES -VerifyVoice
+    for _ in {1..120}; do
+        [[ -s "$docs/voice-result.txt" ]] && break
+        sleep 1
+    done
+    cat "$docs/voice-result.txt"
+    grep -q 'V5' "$docs/voice-cached.txt"
+    grep -qE 'Yasin .*4.*5' "$docs/voice-result.txt"
+    xcrun simctl terminate "$device" "$bundle"
+    echo "V5 disponible hors connexion et suivi de Ya-Sin validé."
+    exit 0
+fi
 capture() {
     local name=$1
     shift

@@ -10,6 +10,10 @@ on:
         description: Ne conserver que les captures du simulateur
         type: boolean
         default: false
+      voiceOnly:
+        description: Tester le moteur vocal hors connexion sur le simulateur
+        type: boolean
+        default: false
       highlightsOnly:
         description: Limiter les captures aux surlignages
         type: boolean
@@ -59,7 +63,8 @@ jobs:
           app="$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/Lafzya.app"
           test -x "$app/Lafzya"
           test -s "$app/Corpus/recherche.sqlite"
-          test -s "$app/Corpus/Voice/tilawa-v3-lite-c16-l256-int8@1/model.onnx"
+          echo "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a  $app/Corpus/Voice/tilawa-v3-lite-c16-l256-int8@1/model.onnx" | shasum -a 256 -c -
+          echo "419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013  $app/Corpus/Voice/tilawa-v5-word-microscope-int8@1/model.onnx" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/resultats"
           if [[ "$PREVIEWS_ONLY" != true ]]; then
             ditto -c -k --keepParent "$app" "$RUNNER_TEMP/resultats/Lafzya-simulateur.zip"
@@ -68,6 +73,7 @@ jobs:
         if: inputs.capture
         timeout-minutes: 26
         env:
+          VERIFIER_VOIX: ${{ inputs.voiceOnly }}
           CAPTURES_SURLIGNAGE: ${{ inputs.highlightsOnly }}
           CAPTURES_TRADUCTION: ${{ inputs.translationOnly }}
           CAPTURES_VOCABULAIRE: ${{ inputs.vocabularyOnly }}

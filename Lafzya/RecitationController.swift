@@ -9,6 +9,40 @@ final class RecitationController {
     private(set) var state: ListeningState = .off
     #if DEBUG && targetEnvironment(simulator)
     func simulateLock() { state = .following }
+
+    // Test de bout en bout avec le fichier du SDK, sans micro ni historique utilisateur.
+    func verifyVoice(in corpus: URL) async {
+        let folder = URL.documentsDirectory
+        let result = folder.appendingPathComponent("voice-result.txt")
+        do {
+            let model = try await loadModel(at: corpus) { progress in
+                if progress.stage == "model", progress.fromCache, progress.loaded == 2_293_351 {
+                    try? Data("V5".utf8).write(to: folder.appendingPathComponent("voice-cached.txt"))
+                }
+            }
+            let audio = try AVAudioFile(forReading: folder.appendingPathComponent("voice.wav"))
+            let session = try await model.startFreeRecitation(policy: SessionPolicy(pronunciation: .all))
+            let events = session.events
+            while audio.framePosition < audio.length {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 8192) else { break }
+                try audio.read(into: buffer)
+                if buffer.frameLength == 0 { break }
+                session.pushAudio(buffer)
+            }
+            _ = try await session.end()
+            var verses = Set<Int>()
+            for try await event in events {
+                if case .position(let point) = event, point.state == .locked,
+                   let hit = point.observed.first, hit.word.surah == 36 {
+                    verses.insert(hit.word.ayah)
+                }
+            }
+            let output = "Yasin \(verses.sorted())"
+            try Data(output.utf8).write(to: result, options: .atomic)
+        } catch {
+            try? Data(String(describing:error).utf8).write(to: result, options: .atomic)
+        }
+    }
     #endif
     var errorMessage: String?
     var active: Bool { state != .off }
@@ -148,7 +182,7 @@ final class RecitationController {
         reader.study.begin(at: start, exam: guided?.exam == true, temporary:temporary)
         if let guided { reader.study.giveCue(guided, in: reader.reading) }
         let policy = SessionPolicy(pronunciation: reader.study.checks && reader.study.vowels
-            ? .only(["short_vowel", "missing_shadda", "madd_natural"]) : nil)
+            ? .all : nil)
         state = .preparing
         errorMessage = nil
         worker = Task {
@@ -275,7 +309,7 @@ final class RecitationController {
                                            expected: issue.expected, heard: issue.observed) else { return }
             if let locked = lastLocked, p.chapter != locked.chapter,
                issue.state == .confirmed { return }
-            let detail = kind == .vowel ? ReviewItem.difference(issue.expected, issue.observed) : nil
+            let detail = (kind == .vowel || kind == .consonant) ? ReviewItem.difference(issue.expected, issue.observed) : nil
             if kind == .skipped && issue.state == .confirmed &&
                 reader.study.sessionErrors.contains(where:{ $0.kind == .skipped && $0.position.key == p.key }) { return }
             let prior = reader.study.latest?.id
@@ -347,11 +381,13 @@ final class RecitationController {
         worker.cancel()
     }
 
-    private func loadModel(at corpus: URL) async throws -> Tilawa {
+    private func loadModel(at corpus: URL, progress: (@Sendable (LoadProgress) -> Void)? = nil) async throws -> Tilawa {
         if let engine { return engine }
         let files = corpus.appendingPathComponent("Voice", isDirectory: true)
         // Le cache en lecture seule est fourni avec l’app. Aucun téléchargement au premier usage.
-        var options = TilawaOptions(tier: .lite, telemetry: false)
+        var options = TilawaOptions(tier: .lite, telemetry: false, onProgress: progress)
+        // Chez Tilawa 2.5.1, le registre v3 charge le suivi Lite et le vérificateur V5.
+        // SessionPolicy.pronunciation active la vérification à chaque mot aligné.
         options.models = "v3"
         options.cacheDirectory = files
         options.assetBase = files

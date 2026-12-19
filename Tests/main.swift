@@ -142,7 +142,9 @@ let audio = URL(fileURLWithPath: "Lafzya/Corpus/Voice", isDirectory: true)
 let reference = try JSONDecoder().decode(AudioIndex.self, from: Data(contentsOf: audio.appendingPathComponent("reference/ref-v3.json")))
 let modelURL = audio.appendingPathComponent("tilawa-v3-lite-c16-l256-int8@1/model.onnx")
 let bytes = try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
-precondition(bytes == 24_869_045 && reference.ayahs.count == 6_236)
+let verifierURL = audio.appendingPathComponent("tilawa-v5-word-microscope-int8@1/model.onnx")
+let verifierBytes = try verifierURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+precondition(bytes == 24_869_045 && verifierBytes == 2_293_351 && reference.ayahs.count == 6_236)
 var locations: [Position] = []
 for ayah in reference.ayahs {
     for i in ayah.w.indices {
@@ -161,7 +163,7 @@ for (s,v,w,page) in [(71,7,6,570), (2,6,4,3), (112,1,4,604), (1,1,1,1)] {
     reader.select(RecitationLocation(chapter: s, verse: v, word: w).position(in: atlas)!)
     precondition(reader.page == page && reader.verse.id == v && reader.position.index == w-1)
 }
-print("OK — index vocal, 77 433 positions Tilawa vers 77 432 mots Bayān, changements de page et de sourate.")
+print("OK — index vocal, 77 433 positions Tilawa vers 77 432 mots Lafzya, changements de page et de sourate.")
 
 let study = reader.study
 let chapter112 = corpus.chapters[111]
@@ -187,7 +189,13 @@ precondition(!study.known(112,3) && study.count(chapter112) == 3)
 study.mask(false, at: last112)
 study.follow(reader.reading.last, spanStart: start112, in: reader.reading)
 precondition(study.count(chapter112) == 3 && study.revealed.isEmpty)
-for kind in [Slip.wrong, .omitted, .added, .skipped, .vowel, .length, .doubling] {
+let pronunciations: [Slip] = [.vowel, .length, .doubling, .longVowel, .vowelDuration, .consonant, .ghunna, .tafkheem, .qalqalah]
+for kind in pronunciations {
+    let code = kind == .consonant ? "consonant_h_ha" : kind.rawValue
+    precondition(Slip.classify(code,expected:nil,heard:nil) == kind && kind.vocalization)
+}
+precondition(ReviewItem.difference("حa","هa")?.contains("ح") == true)
+for kind in [Slip.wrong, .omitted, .added, .skipped] + pronunciations {
     let n = study.history.count
     study.check(id: kind.rawValue, state: "suspected", at: start112, kind: kind)
     precondition(study.history.count == n)
@@ -200,7 +208,9 @@ study.check(id: "a", state: "confirmed", at: start112, kind: .wrong)
 study.check(id: "a", state: "uncertain", at: start112, kind: .wrong)
 precondition(study.history.isEmpty)
 study.vowels = false
-study.check(id: "b", state: "confirmed", at: start112, kind: .vowel)
+for kind in pronunciations {
+    study.check(id: kind.rawValue, state: "confirmed", at: start112, kind: kind)
+}
 precondition(study.history.isEmpty)
 study.check(id:"c", state:"confirmed", at: last112, kind: .omitted)
 study.note(.vowel, at: last112)

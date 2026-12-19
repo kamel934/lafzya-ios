@@ -384,8 +384,8 @@ struct StudySettings: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Contrôles avancés") {
-                    Toggle("Voyelles, chadda et allongements", isOn: $study.vowels)
-                    Text("Ces détections sont expérimentales. Elles restent hors du calcul des révisions.")
+                    Toggle("Prononciation et tajwid", isOn: $study.vowels)
+                    Text("Tilawa V5 vérifie les voyelles, la chadda, certaines lettres et règles de tajwid. Ces indications sont expérimentales et ne changent pas tes dates de révision.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

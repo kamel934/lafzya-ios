@@ -27,6 +27,9 @@ enum Slip: String, Codable {
     case skipped = "skipped_passage", vowel = "short_vowel"
     case doubling = "missing_shadda", length = "madd_natural"
 
+    case longVowel = "long_vowel", vowelDuration = "vowel_length", consonant
+    case ghunna, tafkheem, qalqalah
+
     var title: String {
         switch self {
         case .wrong: return "Mot différent"
@@ -37,12 +40,24 @@ enum Slip: String, Codable {
         case .vowel: return "Voyelle brève"
         case .doubling: return "Chadda"
         case .length: return "Allongement"
+        case .longVowel: return "Voyelle longue"
+        case .vowelDuration: return "Durée de la voyelle"
+        case .consonant: return "Articulation des lettres"
+        case .ghunna: return "Nasalisation (ghunna)"
+        case .tafkheem: return "Emphase (tafkheem)"
+        case .qalqalah: return "Rebond (qalqalah)"
         }
     }
 
-    var vocalization: Bool { self == .vowel || self == .doubling || self == .length }
+    var vocalization: Bool {
+        switch self {
+        case .wrong, .omitted, .added, .foreign, .skipped: return false
+        default: return true
+        }
+    }
 
     static func classify(_ raw: String, expected: String?, heard: String?) -> Slip? {
+        if raw.hasPrefix("consonant_") { return .consonant }
         guard raw == "wrong_word", let a = expected, let b = heard,
               !a.isEmpty, a.unicodeScalars.count == b.unicodeScalars.count else { return Slip(rawValue: raw) }
         let changes = zip(a.unicodeScalars,b.unicodeScalars).filter { $0 != $1 }
@@ -66,8 +81,11 @@ struct ReviewItem: Codable, Identifiable {
         guard let a = expected, let b = heard, a.unicodeScalars.count == b.unicodeScalars.count else { return nil }
         let names = ["a":"fatḥa", "i":"kasra", "u":"ḍamma", "َ":"fatḥa", "ِ":"kasra", "ُ":"ḍamma"]
         let changes = zip(a.unicodeScalars, b.unicodeScalars).filter { $0 != $1 }
-        guard changes.count == 1, let pair = changes.first,
-              let goal = names[String(pair.0)], let guess = names[String(pair.1)] else { return nil }
+        guard changes.count == 1, let pair = changes.first else { return nil }
+        if (0x0621...0x064A).contains(pair.0.value), (0x0621...0x064A).contains(pair.1.value) {
+            return "Lettre attendue « \(pair.0) » · son proche de « \(pair.1) »"
+        }
+        guard let goal = names[String(pair.0)], let guess = names[String(pair.1)] else { return nil }
         return "\(goal.capitalized) attendue · \(guess) possible"
     }
 }

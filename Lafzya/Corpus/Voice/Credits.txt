@@ -1,7 +1,8 @@
-Tilawa (tilawa.dev) — https://github.com/yazinsai/tilawa/tree/v2.4.0
+Tilawa (tilawa.dev) — https://github.com/yazinsai/tilawa/tree/v2.5.1
 Tilawa V3 Lite — tilawa-v3-lite-c16-l256-int8@1 (intact)
-CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
-https://github.com/yazinsai/tilawa/blob/v2.4.0/docs/model-card.md
+Tilawa V5 — tilawa-v5-word-microscope-int8@1 (intact)
+SDK et modèles Tilawa — MIT
+https://github.com/yazinsai/tilawa/blob/v2.5.1/docs/model-card.md
 
 Sources V3
 Salama1429/tarteel-ai-everyayah-Quran (mit)
@@ -39,7 +40,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-
 # Notices
 
 This repository's code is MIT-licensed (`LICENSE`). The notices below cover the data, models and libraries `@tilawa/core` is built from or ships, plus the 0.x assets. The old Python harness `lab/` was removed from the tree; it is in the history at [`2a29b3b`](https://github.com/yazinsai/tilawa/tree/2a29b3b/lab).
@@ -47,6 +47,10 @@ This repository's code is MIT-licensed (`LICENSE`). The notices below cover the 
 ## `@tilawa/core` 1.x and 2.x
 
 The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes.
+
+### Tilawa v5
+
+The [MIT licence](LICENSE) covers Tilawa’s weights for the v5 word verifier (`tilawa-v5-word-microscope-int8@1`) and both v3 trackers (`tilawa-v3-full-c16-l256-int8@1` and `tilawa-v3-lite-c16-l256-int8@1`). Include the copyright and permission notice when redistributing these weights. Third-party data and reference assets retain their own terms. See the [model card](docs/model-card.md) for source credits.
 
 ### The v2 models (the default in 2.x)
 
@@ -98,7 +102,6 @@ These artefacts are **NPL-1.2 Derivatives** of Quran-Lab's Work. NPL-1.2 §7 is 
 NPL-1.2 §§3/5/9: you may not charge for the Work or any feature it powers; hosted use is free or cost recovery only. Every Derivative must be distributed under NPL-1.2 (or a later Quran-Lab version). See [`licenses/NPL-1.2.txt`](licenses/NPL-1.2.txt).
 
 Repository code and non-derived assets remain MIT.
-
 
 ONNX Runtime 1.24.3
 MIT License

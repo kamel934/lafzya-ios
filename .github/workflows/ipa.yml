@@ -32,7 +32,8 @@ jobs:
           test -s "$app/Corpus/recherche.sqlite"
           test -s "$app/Corpus/learning.json"
           test -x "$app/PlugIns/LafzyaWidget.appex/LafzyaWidget"
-          test -s "$app/Corpus/Voice/tilawa-v3-lite-c16-l256-int8@1/model.onnx"
+          echo "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a  $app/Corpus/Voice/tilawa-v3-lite-c16-l256-int8@1/model.onnx" | shasum -a 256 -c -
+          echo "419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013  $app/Corpus/Voice/tilawa-v5-word-microscope-int8@1/model.onnx" | shasum -a 256 -c -
           cd "$RUNNER_TEMP"
           mkdir Payload
           ditto "$app" Payload/Lafzya.app
