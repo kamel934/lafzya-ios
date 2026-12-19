@@ -23,6 +23,9 @@ import AVFAudio
         scenePhase == .active && welcomeCompleted && !editingAudio && historyChapter == nil &&
         reader.panel == nil && !reader.study.masked && !reader.study.exam
     }
+    private var visiblePassages: [PassageMark] {
+        reader.study.exam || reader.study.masked ? [] : reader.highlights
+    }
     private var translating: Bool {
         reader.showsTranslation(manual:lensOpen, playback:speaker.active, microphone:voice.state)
     }
@@ -49,7 +52,7 @@ import AVFAudio
 
     private var readingSurface: some View {
         VStack(spacing: 0) {
-            toolbar.disabled(reader.study.exam)
+            toolbar.disabled(reader.study.exam || reader.marker != nil)
                 .modifier(ReaderChrome(hidden:expanded,offset:-8,animation:chromeAnimation))
             PrintedPage(reader: reader, number: reader.page, selection: reader.position,
                         tajwid: reader.tajwid, night: reader.night,
@@ -57,6 +60,13 @@ import AVFAudio
                         highlight: voice.state == .following || translating || (!reader.study.masked && reader.locator == reader.position),
                         concealed: reader.study.concealed(on: reader.corpus.mushaf.pages[reader.page - 1]),
                         flagged: reader.study.errorMarks(show:showErrors),
+                        passages:visiblePassages, draft:reader.marker,
+                        extend:{ start, end in
+                            if reader.marker == nil || reader.marker?.anchor != start || reader.marker?.editing != nil {
+                                reader.beginMarker(at:start,through:end)
+                            } else if reader.marker?.end != end { reader.pickMarkerWord(end) }
+                            lensOpen = false
+                        },
                         reveal: { speaker.stop(); voice.stop(); setFullScreen(false); lensOpen = true }, toggle: { setFullScreen(!expanded) },
                         manualTurn: { speaker.stop(); voice.stop() })
                 .id(reader.edition)
@@ -98,7 +108,10 @@ import AVFAudio
                     }
                 }
                 .accessibilityAction(.escape) { setFullScreen(false) }
-            dock.frame(height:ReaderDock.height)
+            Group {
+                if let draft = reader.marker { MarkerControls(reader:reader,draft:draft) }
+                else { dock }
+            }.frame(height:ReaderDock.height)
                 .modifier(ReaderChrome(hidden:expanded,offset:8,animation:chromeAnimation))
         }
         .overlay {
@@ -182,7 +195,35 @@ import AVFAudio
                 reader.study.replaceKnown(known)
                 reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[])
             }
-            if args.contains("-Demain") { reader.panel = .planning }
+            if args.contains("-Surligner") {
+                let a = Position(chapter:87,verse:6,index:0)
+                let b = Position(chapter:87,verse:7,index:3)
+                reader.open(87,at:a)
+                if args.contains("-Action") {
+                    reader.select(a,focusWord:true)
+                    lensOpen = true
+                } else if args.contains("-Debut") {
+                    reader.beginMarker()
+                } else {
+                    reader.beginMarker(at:a,through:b)
+                    reader.marker?.tone = .honey
+                    if !args.contains("-Selection") {
+                        reader.saveMarker()
+                        reader.beginMarker(at:Position(chapter:87,verse:1,index:0))
+                        reader.selectWholeVerse()
+                        reader.marker?.tone = .violet
+                        reader.saveMarker()
+                        if args.contains("-Favoris") {
+                            reader.beginMarker(at:Position(chapter:112,verse:2,index:0))
+                            reader.selectWholeVerse()
+                            reader.marker?.tone = .sky
+                            reader.saveMarker()
+                            reader.panel = .bookmarks
+                        }
+                        if args.contains("-Edition") { reader.beginMarker(at:b) }
+                    }
+                }
+            } else if args.contains("-Demain") { reader.panel = .planning }
             else if args.contains("-Planning") {
                 var demo = Curriculum()
                 demo.period = .weeks
@@ -255,6 +296,11 @@ import AVFAudio
             }
         }
         #endif
+        .task(id:reader.markerUndo?.id) {
+            guard let change = reader.markerUndo else { return }
+            try? await Task.sleep(for:.seconds(5))
+            if !Task.isCancelled && reader.markerUndo?.id == change.id { reader.markerUndo = nil }
+        }
         .task(id: reader.locator) {
             guard reader.locator != nil else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -263,8 +309,18 @@ import AVFAudio
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { speaker.stop(); voice.interrupt(reader); reader.learning.flushWords(); WidgetSync.send(reader) }
         }
+        .onChange(of:reader.marker != nil) { _, editing in
+            if editing {
+                expanded = false
+                lensOpen = false
+                choices = false
+                reader.locator = nil
+            }
+        }
         .onChange(of: reader.panel) { _, panel in
             if panel != nil {
+                reader.marker = nil
+                reader.markerUndo = nil
                 choices = false
                 expanded = false
                 speaker.stop()
@@ -396,6 +452,9 @@ private struct PrintedPage: UIViewRepresentable {
     let highlight: Bool
     let concealed: Set<Position>
     let flagged: ErrorMarks
+    let passages: [PassageMark]
+    let draft: MarkerDraft?
+    let extend: (Position,Position) -> Void
     let reveal: () -> Void
     let toggle: () -> Void
     let manualTurn: () -> Void
@@ -405,8 +464,13 @@ private struct PrintedPage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PageViewport, context: Context) {
+        view.extendPassage = extend
         view.selectWord = { p in
             guard !reader.study.exam, !concealed.contains(p) else { return }
+            if reader.marker != nil {
+                reader.pickMarkerWord(p)
+                return
+            }
             if reader.study.masked { reader.study.mask(false, at: p) }
             reader.select(p, focusWord:true)
             reveal()
@@ -420,7 +484,8 @@ private struct PrintedPage: UIViewRepresentable {
             reader.goToPage(reader.page + delta)
         }
         view.show(reader: reader, number: number, selection: selection, tajwid: tajwid,
-                  night: night, highlightWord: highlightWord, highlight: highlight, hidden: concealed, flagged: flagged)
+                  night: night, highlightWord: highlightWord, highlight: highlight && draft == nil, hidden: concealed,
+                  flagged: flagged, passages:passages, draft:draft)
     }
 }
 
@@ -428,6 +493,22 @@ private struct PrintedPage: UIViewRepresentable {
 private final class Paper: UIView {
     var page: CGPDFPage?
     var night = false
+    private var highlightPage = 0
+    private var highlights: [PassageMark] = []
+    private var bands: [(MarkerTone,CGRect)] = []
+
+    func setHighlights(_ all:[PassageMark], excluding edited:UUID?, regions:[WordRegion], number:Int) {
+        guard let first = regions.first?.position, let last = regions.last?.position else { return }
+        let here = all.filter { $0.id != edited && $0.last.order >= first.order && $0.first.order <= last.order }
+        guard highlightPage != number || here != highlights else { return }
+        highlightPage = number
+        highlights = here
+        bands = here.flatMap { passage in
+            WordRegion.markerBands(for:passage,on:number,regions:regions).map { (passage.tone,$0) }
+        }
+        setNeedsDisplay()
+    }
+
     private var current: [CGRect] = []
     private var previous: [CGRect] = []
 
@@ -453,6 +534,19 @@ private final class Paper: UIView {
         // du tajwid, y compris les bleus et les rouges aux canaux nuls.
         ctx.setFillColor((night ? UIColor(rgb: 0xE0EFDF) : UIColor.white).cgColor)
         ctx.fill(bounds)
+        // Poser les couleurs sur le papier avant de tracer les lettres et les erreurs.
+        ctx.saveGState()
+        ctx.scaleBy(x:scale,y:scale)
+        for (tone,band) in bands {
+            let fill = tone.ink
+            if night {
+                var r:CGFloat = 0, g:CGFloat = 0, b:CGFloat = 0, a:CGFloat = 0
+                fill.getRed(&r,green:&g,blue:&b,alpha:&a)
+                UIColor(red:1-r,green:1-g,blue:1-b,alpha:0.23).setFill()
+            } else { fill.withAlphaComponent(0.33).setFill() }
+            UIBezierPath(roundedRect:band.insetBy(dx:-0.6,dy:-0.5),cornerRadius:5).fill()
+        }
+        ctx.restoreGState()
         // Isoler les tracés vectoriels du papier. SourceAtop conserve leur alpha,
         // y compris les bords lissés, et remplace aussi les couleurs du tajwid.
         let tint = !current.isEmpty || !previous.isEmpty
@@ -496,10 +590,26 @@ private final class Marks: UIView {
     var flagged: ErrorMarks = ErrorMarks()
     var night = false
 
+    var passages: [PassageMark] = []
+    var draft: MarkerDraft?
+
+    private func drawDraft(_ selection:PassageMark) {
+        let color = selection.tone.ink
+        color.withAlphaComponent(night ? 0.30 : 0.32).setFill()
+        color.withAlphaComponent(0.95).setStroke()
+        for rect in WordRegion.markerBands(for:selection,on:number,regions:regions) {
+            let path = UIBezierPath(roundedRect:rect.insetBy(dx:-0.6,dy:-0.5),cornerRadius:5)
+            path.fill()
+            path.lineWidth = 1.4
+            path.stroke()
+        }
+    }
+
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let scale = bounds.width / Mushaf.size.width
         ctx.scaleBy(x: scale, y: scale)
+        if let selection = draft?.selection { drawDraft(selection) }
         if !hiddenWords.isEmpty {
             let paperColor = UIColor(rgb: night ? 0x1F1020 : 0xffffff)
             let guide = UIColor(rgb: night ? 0x503047 : 0xF0E7EB)
@@ -597,7 +707,9 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("Initialisation par code uniquement") }
 
     func show(reader: Reader, number: Int, selection: Position, tajwid: Bool, night: Bool, highlightWord: Bool, highlight: Bool,
-              hidden: Set<Position>, flagged: ErrorMarks) {
+              hidden: Set<Position>, flagged: ErrorMarks, passages:[PassageMark], draft:MarkerDraft?) {
+        marks.passages = passages
+        marks.draft = draft
         let changed = marks.number != number
         let errorsChanged = flagged != marks.flagged
         if changed || paper.night != night || (neighbour != nil && errorsChanged) ||
@@ -636,6 +748,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
             paper.night = night
             paper.setNeedsDisplay()
         }
+        paper.setHighlights(passages,excluding:draft?.editing,regions:marks.regions,number:number)
         let moved = selection != marks.selection
         let maskChanged = marks.hiddenWords != hidden
         marks.hiddenWords = hidden
@@ -714,17 +827,47 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         }
     }
 
+    private var heldWord: Position?
+    private var heldPoint = CGPoint.zero
+    private var draggingMark = false
+    var extendPassage: ((Position,Position) -> Void)?
+
+    private func word(at gesture: UIGestureRecognizer) -> Position? {
+        guard !exam, !settling, paper.bounds.width > 0,
+              canvas.bounds.contains(gesture.location(in:canvas)) else { return nil }
+        let loc = gesture.location(in:paper)
+        let factor = Mushaf.size.width / paper.bounds.width
+        return atlas?.hit(CGPoint(x:loc.x * factor,y:loc.y * factor), on:marks.number)
+    }
+
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
-        toggleDisplay?()
+        if marks.draft != nil {
+            if let p = word(at:gesture) { selectWord?(p) }
+        } else { toggleDisplay?() }
     }
 
     @objc private func translateWord(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, paper.bounds.width > 0 else { return }
-        let loc = gesture.location(in: paper)
-        let factor = Mushaf.size.width / paper.bounds.width
-        if canvas.bounds.contains(gesture.location(in: canvas)),
-           let position = atlas?.hit(CGPoint(x: loc.x * factor, y: loc.y * factor), on: marks.number) {
-            selectWord?(position)
+        switch gesture.state {
+        case .began:
+            heldWord = nil
+            draggingMark = false
+            guard let p = word(at:gesture), !marks.hiddenWords.contains(p) else { return }
+            if !masked {
+                heldWord = p
+                heldPoint = gesture.location(in:self)
+            }
+            selectWord?(p)
+        case .changed, .ended:
+            defer { if gesture.state == .ended { heldWord = nil } }
+            guard let start = heldWord, let end = word(at:gesture), !masked, !exam else { return }
+            if !draggingMark {
+                let point = gesture.location(in:self)
+                guard start != end, hypot(point.x-heldPoint.x,point.y-heldPoint.y) > 10 else { return }
+                draggingMark = true
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+            extendPassage?(start,end)
+        default: heldWord = nil
         }
     }
 
@@ -765,13 +908,15 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         preview.setErrors(marks.flagged, regions:atlas.pages[number - 1], number:number)
         crop.addSubview(preview)
         next.addSubview(crop)
-        if masked {
+        preview.setHighlights(marks.passages,excluding:marks.draft?.editing,regions:atlas.pages[number - 1],number:number)
+        if masked || marks.draft != nil {
             let mask = Marks(frame: preview.bounds)
             mask.backgroundColor = .clear
             mask.isOpaque = false
             mask.number = number
             mask.regions = atlas.pages[number - 1]
-            mask.hiddenWords = Set(mask.regions.map(\.position))
+            if masked { mask.hiddenWords = Set(mask.regions.map(\.position)) }
+            mask.draft = marks.draft
             mask.night = paper.night
             preview.addSubview(mask)
         }

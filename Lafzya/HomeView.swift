@@ -56,8 +56,8 @@ struct HomeView: View {
                 }
                 HStack(spacing:6) {
                     shortcut("Recherche","magnifyingglass",.search)
-                    shortcut("Signets","bookmark",.bookmarks)
-                    shortcut("Erreurs","highlighter",.history)
+                    shortcut("Favoris","bookmark",.bookmarks)
+                    shortcut("Erreurs","exclamationmark.circle",.history)
                     shortcut("Bilan","chart.bar",.readingLog)
                 }
                 NavigationLink(value:Panel.readingLog) { summary }

@@ -823,34 +823,111 @@ struct StatisticsView: View {
 
 struct BookmarksView: View {
     let reader: Reader
+    @State private var tone: MarkerTone?
+    private var palette: Palette { Palette(night:reader.night) }
 
     var body: some View {
         List {
-            if reader.bookmarks.isEmpty {
-                ContentUnavailableView("Aucun marque-page", systemImage: "bookmark",
-                    description: Text("Touchez le ruban en haut de la page pour retrouver ce passage."))
+            if reader.highlights.isEmpty && reader.bookmarks.isEmpty {
+                ContentUnavailableView("Vos favoris",systemImage:"bookmark",
+                    description:Text("Touchez le ruban en haut pour garder une page. Pour surligner, maintenez un mot puis glissez jusqu’au dernier."))
             }
-            ForEach(reader.bookmarks) { p in
-                if let page = reader.corpus.mushaf.page(of: p) {
-                    Button { reader.open(p.chapter, at: p) } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "bookmark.fill").foregroundStyle(Palette(night: reader.night).berry)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(reader.corpus.chapters[p.chapter - 1].name).font(.headline)
-                                Text(p.verse == 0 ? "Basmala" : "Verset \(p.verse) · Mot \(p.index + 1)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text("Page \(page)").font(.subheadline)
-                        }.padding(.vertical, 6).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions {
-                        Button("Retirer", role: .destructive) { reader.removeBookmark(p) }
-                    }
+            if let undo = reader.markerUndo {
+                Button { reader.undoMarker() } label: {
+                    HStack { Text(undo.message).foregroundStyle(palette.muted); Spacer(); Text("Annuler").bold() }
+                        .font(.subheadline)
+                }.task(id:undo.id) {
+                    try? await Task.sleep(for:.seconds(5))
+                    if !Task.isCancelled && reader.markerUndo?.id == undo.id { reader.markerUndo = nil }
                 }
             }
+            if !reader.highlights.isEmpty {
+                Section {
+                    ForEach(reader.highlights.filter { tone == nil || $0.tone == tone }) { mark in
+                        Button {
+                            if reader.study.masked { reader.toggleMask() }
+                            reader.open(mark.first.chapter,at:mark.first)
+                        } label: {
+                            MarkPreview(reader:reader,mark:mark)
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(allowsFullSwipe:false) {
+                            Button("Retirer",role:.destructive) { reader.eraseMarker(mark.id) }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Surlignages").font(.headline)
+                        Spacer()
+                        Menu {
+                            Picker("Couleur",selection:$tone) {
+                                Text("Toutes").tag(nil as MarkerTone?)
+                                ForEach(MarkerTone.allCases,id:\.self) { color in
+                                    Text(color.name).tag(Optional(color))
+                                }
+                            }
+                        } label: {
+                            Label(tone?.name ?? "Toutes",systemImage:"line.3.horizontal.decrease.circle")
+                                .font(.subheadline).foregroundStyle(palette.berry)
+                        }
+                    }.textCase(nil)
+                }
+                .onChange(of:reader.highlights) { _, marks in
+                    if !marks.contains(where: { $0.tone == tone }) { tone = nil }
+                }
+            }
+            if !reader.bookmarks.isEmpty {
+                Section {
+                    ForEach(reader.bookmarks) { p in
+                        if let page = reader.corpus.mushaf.page(of:p) {
+                            Button { reader.open(p.chapter,at:p) } label: {
+                                HStack(spacing:14) {
+                                    Image(systemName:"bookmark.fill").foregroundStyle(palette.berry)
+                                    VStack(alignment:.leading,spacing:4) {
+                                        Text(reader.corpus.chapters[p.chapter - 1].name).font(.headline)
+                                        Text(p.verse == 0 ? "Basmala" : "Verset \(p.verse) · Mot \(p.index + 1)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("Page \(page)").font(.subheadline)
+                                }.padding(.vertical,6).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions {
+                                Button("Retirer",role:.destructive) { reader.removeBookmark(p) }
+                            }
+                        }
+                    }
+                } header: { Text("Marque-pages").font(.headline).textCase(nil) }
+            }
         }
-        .navigationTitle("Mes marque-pages")
+        .navigationTitle("Favoris")
+    }
+}
+
+private struct MarkPreview: View {
+    let reader: Reader
+    let mark: PassageMark
+    @State private var excerpt = ""
+
+    var body: some View {
+        VStack(spacing:5) {
+            HStack(spacing:8) {
+                Circle().fill(Color(uiColor:mark.tone.ink)).frame(width:12,height:12)
+                    .accessibilityLabel(mark.tone.name)
+                Text(reader.corpus.chapters[mark.first.chapter-1].name)
+                    .font(.subheadline.bold()).lineLimit(1)
+                Text(mark.reference).font(.caption).monospacedDigit()
+                Spacer(minLength:0)
+                if let page = reader.corpus.mushaf.page(of:mark.first) {
+                    Text("p. \(page)").font(.caption).foregroundStyle(.secondary)
+                }
+                Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }
+            Text(excerpt).font(.custom(Typeface.hafs,fixedSize:23)).lineLimit(2)
+                .frame(maxWidth:.infinity,alignment:.trailing)
+        }
+        .padding(.vertical,6).contentShape(Rectangle())
+        .task(id:mark.id) { excerpt = mark.excerpt(in:reader.corpus) }
     }
 }

@@ -10,6 +10,9 @@ enum Panel: String, Identifiable {
 @Observable final class Reader {
     private(set) var corpus: Corpus
     private(set) var bookmarks: [Position]
+    private(set) var highlights: [PassageMark]
+    var marker: MarkerDraft?
+    var markerUndo: (id:UUID, message:String, list:[PassageMark])?
     private var priorChapters: [Position]
     var recent: [Position] { [position] + priorChapters }
     let study: Study
@@ -64,6 +67,10 @@ enum Panel: String, Identifiable {
         learning = Learning(defaults: defaults, directory: active.mushaf.pdf.deletingLastPathComponent())
         self.defaults = defaults
         let decoder = JSONDecoder()
+        let marks = (try? decoder.decode([PassageMark].self, from:defaults.data(forKey:Self.markerStorageKey) ?? Data())) ?? []
+        highlights = marks.filter {
+            $0.first.order <= $0.last.order && active.mushaf.page(of:$0.first) != nil && active.mushaf.page(of:$0.last) != nil
+        }
         bookmarks = (try? decoder.decode([Position].self, from: defaults.data(forKey: "bookmarks") ?? Data())) ?? []
         let p = (try? decoder.decode(Position.self, from: defaults.data(forKey: "position") ?? Data())) ?? .start
         let book = try corpus.read((1...114).contains(p.chapter) ? p.chapter : 1)
@@ -330,10 +337,18 @@ enum Panel: String, Identifiable {
 
 extension WordRegion {
     static func verseBands(for selection: Position, on page: Int, regions: [WordRegion], hidden: Set<Position>) -> [CGRect] {
+        bands(on:page,regions:regions) { $0.key == selection.key && !hidden.contains($0) }
+    }
+
+    static func markerBands(for mark:PassageMark, on page:Int, regions:[WordRegion]) -> [CGRect] {
+        bands(on:page,regions:regions) { mark.contains($0) }
+    }
+
+    private static func bands(on page:Int, regions:[WordRegion], include:(Position)->Bool) -> [CGRect] {
         var result: [CGRect] = []
         var previousRow: Int?
         for item in regions {
-            guard item.position.key == selection.key, !hidden.contains(item.position) else {
+            guard include(item.position) else {
                 previousRow = nil
                 continue
             }
@@ -346,5 +361,150 @@ extension WordRegion {
             previousRow = item.row
         }
         return result
+    }
+}
+
+enum MarkerTone: String, Codable, CaseIterable {
+    case honey, rose, sky, violet
+    var name: String {
+        switch self {
+        case .honey: return "Miel"
+        case .rose: return "Rose"
+        case .sky: return "Ciel"
+        case .violet: return "Lavande"
+        }
+    }
+}
+
+struct PassageMark: Identifiable, Codable, Equatable {
+    let id: UUID
+    let first: Position
+    let last: Position
+    var tone: MarkerTone
+
+    init(_ a: Position, _ b: Position, tone: MarkerTone, id: UUID = UUID()) {
+        self.id = id
+        (first, last) = a.order <= b.order ? (a,b) : (b,a)
+        self.tone = tone
+    }
+
+    func contains(_ p: Position) -> Bool { (first.order...last.order).contains(p.order) }
+
+    var reference: String {
+        let start = "\(first.chapter):\(first.verse)"
+        if first.key == last.key { return first.verse == 0 ? "Basmala" : start }
+        return start + " – " + (first.chapter == last.chapter ? "\(last.verse)" : "\(last.chapter):\(last.verse)")
+    }
+
+    func excerpt(in corpus: Corpus) -> String {
+        guard let book = try? corpus.read(first.chapter), book.contains(first) else { return "" }
+        let start = book.distance(first)
+        let end = last.chapter == first.chapter ? book.distance(last) : book.wordCount - 1
+        let words = (start...min(end,start+9)).map { offset -> String in
+            let p = book.position(at:offset)
+            return book.verse(p.verse).words[p.index].arabic
+        }
+        return words.joined(separator:" ") + (end-start >= 10 || last.chapter != first.chapter ? " …" : "")
+    }
+}
+
+struct MarkerDraft: Equatable {
+    var tone: MarkerTone
+    var anchor: Position?
+    var end: Position?
+    var editing: UUID?
+    var selection: PassageMark? {
+        guard let anchor else { return nil }
+        return PassageMark(anchor,end ?? anchor,tone:tone,id:id)
+    }
+    let id = UUID()
+}
+
+// Les coordonnées suivent les mots, y compris si l’édition change de page.
+extension Reader {
+    private static let markerStorageKey: String = {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-Surligner") { return "preview.highlights." + UUID().uuidString }
+        #endif
+        return "reader.highlights"
+    }()
+
+    func beginMarker(at start: Position? = nil, through end: Position? = nil) {
+        guard !study.exam, !study.masked else { return }
+        markerUndo = nil
+        marker = MarkerDraft(tone:MarkerTone(rawValue:defaults.string(forKey:"reader.markerTone") ?? "") ?? .honey)
+        if let start {
+            if let end {
+                marker?.anchor = start
+                marker?.end = end
+            } else { pickMarkerWord(start) }
+        }
+    }
+
+    func pickMarkerWord(_ p: Position) {
+        guard var draft = marker, corpus.mushaf.page(of:p) != nil else { return }
+        if draft.anchor != nil {
+            draft.end = p
+        } else if let old = highlights.first(where:{ $0.contains(p) }) {
+            draft = MarkerDraft(tone:old.tone,anchor:old.first,end:old.last,editing:old.id)
+        } else {
+            draft.anchor = p
+        }
+        marker = draft
+    }
+
+    func selectWholeVerse() {
+        guard let p = marker?.anchor, let book = try? corpus.read(p.chapter), book.contains(p) else { return }
+        marker?.anchor = Position(chapter:p.chapter,verse:p.verse,index:0)
+        marker?.end = Position(chapter:p.chapter,verse:p.verse,index:book.verse(p.verse).words.count - 1)
+    }
+
+    private func adjacent(to p: Position, by delta: Int) -> Position? {
+        guard let n = corpus.mushaf.page(of:p) else { return nil }
+        let page = corpus.mushaf.pages[n-1]
+        guard let i = page.firstIndex(where:{ $0.position == p }) else { return nil }
+        if page.indices.contains(i+delta) { return page[i+delta].position }
+        let target = n - 1 + delta
+        guard corpus.mushaf.pages.indices.contains(target) else { return nil }
+        let other = corpus.mushaf.pages[target]
+        return delta > 0 ? other.first?.position : other.last?.position
+    }
+
+    func saveMarker() {
+        guard let draft = marker, let next = draft.selection,
+              !study.exam, !study.masked,
+              corpus.mushaf.page(of:next.first) != nil, corpus.mushaf.page(of:next.last) != nil else { return }
+        // Un chevauchement ne doit repeindre que les mots choisis.
+        var updated = [next]
+        for old in highlights where old.id != draft.editing {
+            if old.last.order < next.first.order || old.first.order > next.last.order {
+                updated.append(old)
+                continue
+            }
+            if old.first.order < next.first.order, let before = adjacent(to:next.first,by:-1) {
+                updated.append(PassageMark(old.first,before,tone:old.tone))
+            }
+            if old.last.order > next.last.order, let after = adjacent(to:next.last,by:1) {
+                updated.append(PassageMark(after,old.last,tone:old.tone))
+            }
+        }
+        defaults.set(next.tone.rawValue,forKey:"reader.markerTone")
+        storeMarks(updated, message:draft.editing == nil ? "Passage surligné" : "Surlignage modifié")
+    }
+
+    func eraseMarker(_ id: UUID) {
+        storeMarks(highlights.filter { $0.id != id }, message:"Surlignage retiré")
+    }
+
+    private func storeMarks(_ list: [PassageMark], message: String?) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        markerUndo = message.map { (UUID(),$0,highlights) }
+        marker = nil
+        highlights = list
+        defaults.set(data,forKey:Self.markerStorageKey)
+    }
+
+    func undoMarker() {
+        if let old = markerUndo { storeMarks(old.list,message:nil) }
     }
 }

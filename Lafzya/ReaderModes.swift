@@ -97,7 +97,15 @@ struct ReaderDock: View {
     }
 
     @ViewBuilder private var contextLine: some View {
-        if recitingWithTranslation {
+        if let undo = reader.markerUndo, !running, !translating, !reader.study.masked, !reader.study.exam {
+            HStack {
+                Button { reader.panel = .bookmarks } label: {
+                    Label(undo.message,systemImage:"bookmark").lineLimit(1).frame(height:44)
+                }.accessibilityHint("Voir mes favoris")
+                Spacer()
+                Button("Annuler") { reader.undoMarker() }.foregroundStyle(palette.berry).frame(height:44)
+            }.font(.subheadline.weight(.semibold)).padding(.horizontal,16)
+        } else if recitingWithTranslation {
             VerseTranslation(reader:reader,tracking:true,focusedWord:focusedWord,
                              dismissInline:{ sessionTranslation = false })
                 .id(reader.position.key)
@@ -148,7 +156,7 @@ struct ReaderDock: View {
             Spacer(minLength:0)
         } else {
             Button { showErrors.toggle() } label: {
-                tool("highlighter",active:showErrors)
+                tool("exclamationmark.circle",active:showErrors)
             }
             .accessibilityLabel("Colorer les erreurs dans le texte")
             .accessibilityValue(showErrors ? "Activé" : "Désactivé")
@@ -172,6 +180,11 @@ struct ReaderDock: View {
                 } label: { tool("book") }
                 .accessibilityLabel("Afficher la traduction")
                 .disabled(voice.active && voice.state != .following)
+                if !voice.active {
+                    Button { reader.beginMarker() } label: { tool("highlighter") }
+                        .accessibilityLabel("Surligner un passage")
+                        .accessibilityHint("Touchez le premier puis le dernier mot")
+                }
                 Spacer(minLength:0)
             }
 
@@ -307,10 +320,14 @@ struct ReaderDock: View {
     private var navigation: some View {
         Group {
             icon("xmark","Fermer") { lensOpen = false }
+            let existing = reader.highlights.contains { $0.contains(reader.position) }
+            Button { reader.beginMarker(at:reader.position) } label: {
+                DockAction(title:existing ? "Modifier" : "Surligner",symbol:"highlighter").frame(width:56)
+            }.accessibilityLabel(existing ? "Modifier le surlignage" : "Surligner ce passage")
             Spacer(minLength:0)
             step(1)
             Text("\(reader.position.chapter):\(reader.position.verse)")
-                .font(.subheadline.bold()).monospacedDigit().frame(minWidth:55)
+                .font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75).frame(minWidth:48)
             step(-1)
             Spacer(minLength:0)
             Button {
@@ -323,7 +340,7 @@ struct ReaderDock: View {
     private func step(_ delta:Int) -> some View {
         Button { reader.stepTranslation(delta) } label: {
             Image(systemName:delta > 0 ? "chevron.left" : "chevron.right")
-                .font(.title3.bold()).frame(width:52,height:46)
+                .font(.title3.bold()).frame(width:46,height:46)
                 .background(palette.panel,in:RoundedRectangle(cornerRadius:14))
         }
         .accessibilityLabel(delta > 0 ? "Verset suivant" : "Verset précédent")
@@ -438,5 +455,85 @@ struct ModeChoices: View {
         .buttonStyle(ReaderControlStyle())
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { choose(nil) }
+    }
+}
+
+extension MarkerTone {
+    var ink: UIColor {
+        switch self {
+        case .honey: return UIColor(rgb:0xFFBD2E)
+        case .rose: return UIColor(rgb:0xFF769B)
+        case .sky: return UIColor(rgb:0x54C7F5)
+        case .violet: return UIColor(rgb:0xB28BFA)
+        }
+    }
+}
+
+struct MarkerControls: View {
+    let reader: Reader
+    let draft: MarkerDraft
+    private var palette: Palette { Palette(night:reader.night) }
+
+    private var prompt: String {
+        if draft.anchor == nil { return "Touchez le premier mot" }
+        if draft.end == nil { return "Touchez le dernier mot" }
+        return "Touchez un mot pour ajuster la fin"
+    }
+
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:0) {
+                Button { reader.marker = nil } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Annuler")
+                VStack(spacing:2) {
+                    Text(draft.selection?.reference ?? "Surligner").font(.subheadline.bold()).monospacedDigit()
+                    Text(draft.anchor == nil && !reader.highlights.isEmpty ? "Touchez un mot ou un surlignage" : prompt)
+                        .font(.caption).foregroundStyle(palette.muted)
+                }
+                .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth:.infinity)
+                if let id = draft.editing {
+                    Button { reader.eraseMarker(id) } label: {
+                        Image(systemName:"trash").foregroundStyle(palette.berry).frame(width:44,height:44)
+                    }.accessibilityLabel("Retirer le surlignage")
+                } else {
+                    Button { reader.panel = .bookmarks } label: {
+                        Image(systemName:"bookmark").frame(width:44,height:44)
+                    }.accessibilityLabel("Mes favoris et surlignages")
+                }
+            }
+            HStack(spacing:0) {
+                ForEach(MarkerTone.allCases,id:\.self) { tone in
+                    let chosen = draft.tone == tone
+                    Button { reader.marker?.tone = tone } label: {
+                        Circle().fill(Color(uiColor:tone.ink))
+                            .frame(width:26,height:26)
+                            .overlay { if chosen { Image(systemName:"checkmark").font(.system(size:12,weight:.bold)).foregroundStyle(Palette.mulberry) } }
+                            .overlay { if chosen { Circle().stroke(palette.accent,lineWidth:1.6).padding(-3) } }
+                            .frame(width:44,height:46).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(tone.name)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+                Spacer(minLength:0)
+                Button { reader.selectWholeVerse() } label: {
+                    DockAction(title:"Verset",symbol:"text.alignright").frame(width:55)
+                }.accessibilityLabel("Sélectionner le verset entier").disabled(draft.anchor == nil)
+                Spacer(minLength:0)
+                Button { reader.saveMarker() } label: {
+                    Image(systemName:"checkmark").font(.system(size:17,weight:.bold))
+                        .frame(width:40,height:40).foregroundStyle(palette.paper)
+                        .background(palette.accent,in:Circle())
+                        .frame(width:48,height:48).contentShape(Rectangle())
+                }.accessibilityLabel("Enregistrer le surlignage").disabled(draft.anchor == nil)
+            }
+        }
+        .padding(.horizontal,10)
+        .foregroundStyle(palette.accent)
+        .buttonStyle(ReaderControlStyle())
+        .background(palette.paper.ignoresSafeArea(edges:.bottom))
+        .overlay(alignment:.top) { Divider().padding(.horizontal,16) }
+        .accessibilityAction(.escape) { reader.marker = nil }
+        .sensoryFeedback(.selection,trigger:draft.tone)
     }
 }

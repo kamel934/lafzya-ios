@@ -1492,3 +1492,67 @@ do {
     precondition(copy.nextDate(fire) == due && copy.due == [fire] && copy.difficult == [fire])
     print("OK — QuranMorph, 77 432 positions, catégories, acquis partagés, annulation et restauration FSRS.")
 }
+
+do {
+    let suite = "Lafzya-Marker-\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let r = try Reader(corpus:corpus,defaults:prefs)
+    let a = Position(chapter:87,verse:6,index:0)
+    let mid = Position(chapter:87,verse:6,index:1)
+    let b = Position(chapter:87,verse:6,index:2)
+    r.open(87,at:mid)
+    r.toggleBookmark()
+    r.beginMarker()
+    r.pickMarkerWord(b)
+    r.pickMarkerWord(a)
+    precondition(r.marker?.selection?.first == a && r.marker?.selection?.last == b)
+    r.marker?.tone = .violet
+    r.saveMarker()
+    precondition(r.position == mid && r.bookmarkHere == mid && r.highlights.count == 1)
+    let restored = try Reader(corpus:corpus,defaults:prefs)
+    precondition(restored.highlights == r.highlights && restored.bookmarks == [mid])
+    precondition(!r.highlights[0].excerpt(in:corpus).isEmpty)
+    r.beginMarker(at:mid)
+    precondition(r.marker?.editing == r.highlights[0].id)
+    r.marker?.tone = .rose
+    r.saveMarker()
+    precondition(r.highlights.count == 1 && r.highlights[0].tone == .rose)
+    r.eraseMarker(r.highlights[0].id)
+    precondition(r.highlights.isEmpty)
+    r.undoMarker()
+    r.beginMarker(at:mid,through:mid)
+    r.marker?.tone = .sky
+    r.saveMarker()
+    precondition(r.highlights.count == 3 && r.highlights[0].tone == .sky)
+    for p in [a,mid,b] { precondition(r.highlights.filter { $0.contains(p) }.count == 1) }
+    r.undoMarker()
+    r.eraseMarker(r.highlights[0].id)
+    r.beginMarker(at:mid)
+    r.selectWholeVerse()
+    precondition(r.marker?.selection?.first == a && r.marker?.selection?.last == b)
+    r.marker = nil
+    precondition(r.highlights.isEmpty)
+    let left = corpus.mushaf.pages[1].last!.position
+    let right = corpus.mushaf.pages[2].first!.position
+    r.beginMarker(at:right,through:left)
+    r.saveMarker()
+    for page in [2,3] {
+        let bands = WordRegion.markerBands(for:r.highlights[0],on:page,regions:corpus.mushaf.pages[page-1])
+        precondition(bands.count == 1)
+        let region = page == 2 ? corpus.mushaf.pages[1].last! : corpus.mushaf.pages[2].first!
+        precondition(bands[0] == region.rect(page:page))
+    }
+    r.beginMarker(at:right,through:right)
+    r.saveMarker()
+    precondition(r.highlights.count == 2 && r.highlights.last?.last == left)
+    r.undoMarker()
+    for edition in Edition.allCases {
+        r.setEdition(edition)
+        precondition(r.edition == edition && r.highlights[0].contains(left) && r.highlights[0].contains(right))
+    }
+    r.toggleMask()
+    r.beginMarker(at:mid)
+    precondition(r.marker == nil && r.highlights.count == 1)
+}
+print("OK — surlignages, ordre inverse, verset, chevauchement, couleurs, annulation, persistance, pages et éditions.")

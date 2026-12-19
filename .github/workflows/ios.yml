@@ -10,6 +10,10 @@ on:
         description: Ne conserver que les captures du simulateur
         type: boolean
         default: false
+      highlightsOnly:
+        description: Limiter les captures aux surlignages
+        type: boolean
+        default: false
       translationOnly:
         description: Limiter les captures au suivi en français
         type: boolean
@@ -64,6 +68,7 @@ jobs:
         if: inputs.capture
         timeout-minutes: 26
         env:
+          CAPTURES_SURLIGNAGE: ${{ inputs.highlightsOnly }}
           CAPTURES_TRADUCTION: ${{ inputs.translationOnly }}
           CAPTURES_VOCABULAIRE: ${{ inputs.vocabularyOnly }}
           CAPTURES_LECTURE: ${{ inputs.readerOnly }}
