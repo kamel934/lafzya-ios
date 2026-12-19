@@ -212,10 +212,10 @@ struct ReaderDock: View {
                 ViewThatFits(in:.horizontal) {
                     metricPill(average + " / page",accuracy,scoreColor,fontSize:compact ? 12 : 14)
                         .fixedSize()
-                    metricPill(average + "/p.",accuracy,scoreColor,fontSize:12)
+                    metricPill(average + "/page",accuracy,scoreColor,fontSize:11)
                         .fixedSize()
                     metricPill(average + "/p.",accuracy,scoreColor,fontSize:11)
-                }
+                }.layoutPriority(1)
             }
             .frame(minHeight:44).contentShape(Rectangle())
         }

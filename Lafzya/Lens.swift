@@ -54,7 +54,14 @@ private struct FrenchPassage: UIViewRepresentable {
     let reciting: Bool
 
     func makeUIView(context: Context) -> PassageText {
-        let view = PassageText(usingTextLayoutManager: false)
+        let storage = NSTextStorage()
+        let manager = PassageLayout()
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        storage.addLayoutManager(manager)
+        manager.addTextContainer(container)
+        let view = PassageText(frame: .zero, textContainer: container)
+        view.backingStorage = storage
         view.isEditable = false
         view.isSelectable = false
         view.isOpaque = false
@@ -93,6 +100,8 @@ private struct FrenchPassage: UIViewRepresentable {
         }
         view.activeRange = active
         if let active {
+            let color = reciting ? (night ? 0x692943 : 0xFFE8DE) : (night ? 0xFFBD70 : 0xFFE0BF)
+            text.addAttribute(PassageLayout.marker, value:UIColor(rgb:color), range:active)
             if reciting {
                 // Épaissir le tracé sans modifier la largeur des mots ni les retours à la ligne.
                 text.addAttributes([.foregroundColor:UIColor(rgb:night ? 0xFFE5D9 : 0x8E2144),
@@ -116,6 +125,42 @@ private struct FrenchPassage: UIViewRepresentable {
     }
 }
 
+// Le fond standard de TextKit colore aussi les marges entre deux lignes centrées.
+// Dessiner le fond dans le même contexte et aux mêmes coordonnées que les glyphes.
+private final class PassageLayout: NSLayoutManager {
+    static let marker = NSAttributedString.Key("LafzyaPassage")
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        defer { super.drawGlyphs(forGlyphRange:glyphsToShow, at:origin) }
+        guard let storage = textStorage, glyphsToShow.length > 0, let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        let source = storage.string as NSString
+        let chars = characterRange(forGlyphRange:glyphsToShow, actualGlyphRange:nil)
+        storage.enumerateAttribute(Self.marker, in:chars) { value, range, _ in
+            guard let color = value as? UIColor else { return }
+            let selected = self.glyphRange(forCharacterRange:range, actualCharacterRange:nil)
+            self.enumerateLineFragments(forGlyphRange:selected) { line, used, container, glyphs, _ in
+                let overlap = NSIntersectionRange(glyphs, selected)
+                guard overlap.length > 0 else { return }
+                let chars = self.characterRange(forGlyphRange: overlap, actualGlyphRange: nil)
+                let trimmed = source.substring(with: chars).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                let visible = source.range(of: trimmed, options: .literal, range: chars)
+                guard visible.location != NSNotFound else { return }
+                let run = self.glyphRange(forCharacterRange: visible, actualCharacterRange: nil)
+                let ink = self.boundingRect(forGlyphRange: run, in: container).intersection(used)
+                guard !ink.isEmpty else { return }
+                let rect = CGRect(x: ink.minX - 2, y: line.minY + 1,
+                                  width: ink.width + 4, height: line.height - 2)
+                    .offsetBy(dx:origin.x, dy:origin.y)
+                color.setFill()
+                UIBezierPath(roundedRect:rect, cornerRadius:4).fill()
+            }
+        }
+    }
+}
+
 private final class PassageText: UITextView {
     static let line: CGFloat = 22
     var night = false
@@ -126,51 +171,13 @@ private final class PassageText: UITextView {
     var follow = false
     private var lastSize: CGSize = .zero
 
-    // Un fond TextKit standard remplit les marges entre deux lignes centrées.
-    // Ne dessiner que les glyphes sélectionnés sur chaque ligne, sans les espaces.
-    private let marker = CAShapeLayer()
-
-    private func updateMarker() {
-        marker.path = nil
-        guard let range = activeRange, range.length > 0 else { return }
-        if marker.superlayer == nil {
-            marker.actions = ["path": NSNull(), "fillColor": NSNull()]
-            layer.insertSublayer(marker, at: 0)
-        }
-        let manager = layoutManager
-        let container = textContainer
-        manager.ensureLayout(for: container)
-        let selected = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-        let source = textStorage.string as NSString
-        let path = UIBezierPath()
-        let inset = textContainerInset
-        manager.enumerateLineFragments(forGlyphRange: selected) { line, used, _, glyphs, _ in
-            let overlap = NSIntersectionRange(glyphs, selected)
-            guard overlap.length > 0 else { return }
-            let chars = manager.characterRange(forGlyphRange: overlap, actualGlyphRange: nil)
-            let trimmed = source.substring(with: chars).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            let visible = source.range(of: trimmed, options: .literal, range: chars)
-            guard visible.location != NSNotFound else { return }
-            let run = manager.glyphRange(forCharacterRange: visible, actualCharacterRange: nil)
-            let ink = manager.boundingRect(forGlyphRange: run, in: container).intersection(used)
-            guard !ink.isEmpty else { return }
-            let rect = CGRect(x: ink.minX - 2, y: line.minY + 1,
-                              width: ink.width + 4, height: line.height - 2)
-                .offsetBy(dx: inset.left, dy: inset.top)
-            path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
-        }
-        let color = reciting ? (night ? 0x692943 : 0xFFE8DE) : (night ? 0xFFBD70 : 0xFFE0BF)
-        marker.fillColor = UIColor(rgb: color).cgColor
-        marker.path = path.cgPath
-    }
+    var backingStorage: NSTextStorage?
 
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0, follow || lastSize != bounds.size else { return }
         follow = false
         lastSize = bounds.size
-        updateMarker()
         guard let activeRange else { return }
         layoutManager.ensureLayout(for: textContainer)
         let glyphs = layoutManager.glyphRange(forCharacterRange: activeRange, actualCharacterRange: nil)
