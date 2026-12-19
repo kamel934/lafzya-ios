@@ -879,6 +879,10 @@ do {
                 if p.id == "87:6:3" { precondition(phrase == "tu n’oublieras") }
                 if p.id == "87:7:4" { precondition(phrase == "Allah") }
                 if p.id == "2:20:18" { precondition(phrase == "l’ouïe") }
+                if p.id == "2:217:14" { precondition(span.location == (verse.meaning as NSString).range(of:"Allah", options:.backwards).location) }
+                if p.id == "2:217:24" { precondition(span.location == (verse.meaning as NSString).range(of:"Allah").location) }
+                if p.id == "8:34:5" { precondition(phrase == "Allah") }
+                if p.id == "81:29:6" { precondition(phrase == "Dieu") }
                 if p.id == "30:2:1" { precondition(phrase == "ont été vaincus") }
                 if p.id == "30:2:2" { precondition(phrase == "Les Romains") }
                 if p.id == "48:24:19" { precondition(phrase == "voit parfaitement") }
