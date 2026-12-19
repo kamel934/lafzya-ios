@@ -226,6 +226,12 @@ import AVFAudio
                 reader.disclose(.verse)
             } else if args.contains("-Suivi") {
                 if args.contains("-Long") { reader.open(2, at: Position(chapter: 2, verse: 282, index: 60)) }
+                else if args.contains("-Ala") {
+                    let i = args.contains("-Liaison") ? 1 : 2
+                    reader.open(87, at: Position(chapter:87,verse:6,index:i))
+                } else if args.contains("-RetourLigne") {
+                    reader.open(112, at: Position(chapter:112,verse:2,index:1))
+                }
                 reader.study.begin(at: reader.position, temporary:true)
                 for region in reader.corpus.mushaf.pages[reader.page-1]
                     where region.position.chapter == reader.position.chapter &&
@@ -234,8 +240,10 @@ import AVFAudio
                         reader.study.follow(region.position,spanStart:nil,in:book)
                     }
                 }
-                reader.study.check(id:"preview",state:"confirmed",at:reader.position,
-                                   kind:args.contains("-VersetSaute") ? .skipped : .wrong)
+                if !args.contains("-SansErreur") {
+                    reader.study.check(id:"preview",state:"confirmed",at:reader.position,
+                                       kind:args.contains("-VersetSaute") ? .skipped : .wrong)
+                }
                 if args.contains("-Voile") {
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
                 }

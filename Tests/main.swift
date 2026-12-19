@@ -870,7 +870,18 @@ do {
                 let span = corpus.frenchRange(at:p,in:verse)!
                 let range = Range(span,in:verse.meaning)!
                 let phrase = String(verse.meaning[range])
-                precondition(!phrase.isEmpty)
+                precondition(!phrase.isEmpty && phrase == phrase.trimmingCharacters(in:.whitespacesAndNewlines), p.id)
+                for (left,right) in [("(",")"),("[","]")] {
+                    precondition(phrase.filter { String($0) == left }.count == phrase.filter { String($0) == right }.count, p.id)
+                }
+                if p.id == "87:6:1" { precondition(phrase == "Nous te ferons réciter (le Coran)") }
+                if p.id == "87:6:2" { precondition(phrase == "de sorte que") }
+                if p.id == "87:6:3" { precondition(phrase == "tu n’oublieras") }
+                if p.id == "87:7:4" { precondition(phrase == "Allah") }
+                if p.id == "2:20:18" { precondition(phrase == "l’ouïe") }
+                if p.id == "30:2:1" { precondition(phrase == "ont été vaincus") }
+                if p.id == "30:2:2" { precondition(phrase == "Les Romains") }
+                if p.id == "48:24:19" { precondition(phrase == "voit parfaitement") }
                 if p.id == "111:3:4" { precondition(phrase == "de flammes") }
                 if p.id == "73:2:4" { precondition(phrase == "une petite partie") }
                 if p.id == "1:6:2" { precondition(phrase == "chemin") }

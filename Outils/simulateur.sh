@@ -39,6 +39,15 @@ capture() {
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+if [[ "${CAPTURES_TRADUCTION:-false}" == "true" ]]; then
+    capture Ala -PageTest -Suivi -Ala -SansErreur
+    capture Liaison -PageTest -Suivi -Ala -Liaison -SansErreur
+    capture RetourLigne -PageTest -Suivi -RetourLigne -SansErreur
+    capture Long -PageTest -Suivi -Long
+    capture Nuit -PageTest -Suivi -RetourLigne -Nuit -SansErreur
+    capture Suivi -PageTest -Suivi
+    exit 0
+fi
 if [[ "${CAPTURES_VOCABULAIRE:-false}" == "true" ]]; then
     capture Categories -PageTest -Cartes -Categories
     capture Recto -PageTest -Cartes -Recto

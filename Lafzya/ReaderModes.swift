@@ -61,10 +61,10 @@ struct ReaderDock: View {
             // Le contenu change dans deux zones fixes, sans déplacer le Moushaf.
             contextLine
                 .frame(maxWidth:.infinity).frame(height:44)
-                .padding(.top,8)
+                .padding(.top,4).padding(.bottom,4)
                 .animation(reduced ? nil : .easeOut(duration:0.12),value:reader.study.masked)
                 .animation(reduced ? nil : .easeOut(duration:0.12),value:translating)
-            HStack(spacing:4) {
+            HStack(spacing:recitingWithTranslation ? 2 : 4) {
                 if speaker.active { playback }
                 else if translating && !voice.active { navigation }
                 else {
@@ -72,7 +72,7 @@ struct ReaderDock: View {
                     primary
                 }
             }
-            .padding(.horizontal,12).frame(height:48)
+            .padding(.horizontal,8).frame(height:48)
         }
         .buttonStyle(ReaderControlStyle())
         .foregroundStyle(palette.accent)
@@ -161,8 +161,9 @@ struct ReaderDock: View {
                 Spacer(minLength:0)
                 RevealBar(reader:reader)
             } else if recitingWithTranslation {
-                if let count = reader.study.visibleSessionErrors { counters(count,compact:true) }
-                Spacer(minLength:0)
+                if let count = reader.study.visibleSessionErrors {
+                    counters(count,compact:true).frame(maxWidth:.infinity)
+                } else { Spacer(minLength:0) }
                 sessionTimer(compact:true)
             } else {
                 Button {
@@ -199,49 +200,40 @@ struct ReaderDock: View {
         let scoreColor = palette.precisionColor(metrics?.precisionPercent)
         let total = "\(count) " + (count > 1 ? "erreurs" : "erreur")
         return Button(action:openHistory) {
-          HStack(spacing:compact ? 3 : 6) {
-            if compact {
-                Text(String(count))
-                    .foregroundStyle(count > 0 ? palette.paper : palette.accent)
-                    .padding(.horizontal,5).frame(minWidth:24,minHeight:25)
-                    .background(count > 0 ? palette.berry : palette.panel,in:Capsule())
-                    .fixedSize()
-            } else {
-                ViewThatFits(in:.horizontal) {
-                    Label(total,systemImage:"exclamationmark.circle").fixedSize()
-                    Text(total).fixedSize()
-                    Label("\(count)",systemImage:"exclamationmark.circle").fixedSize()
+            HStack(spacing: compact ? 4 : 6) {
+                HStack(spacing:3) {
+                    Image(systemName:"exclamationmark.circle").font(.system(size:12,weight:.medium))
+                    Text(String(count))
                 }
+                .padding(.horizontal,compact ? 5 : 8).frame(height:27)
                 .foregroundStyle(count > 0 ? palette.berry : palette.muted)
-                .padding(.horizontal,9).frame(height:29)
                 .background(count > 0 ? palette.selection : palette.panel,in:Capsule())
-                .accessibilityElement(children:.ignore).accessibilityLabel(total + " dans cette séance")
-            }
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:6) {
-                    Text(average + " / page")
-                    Rectangle().fill(palette.muted.opacity(0.3)).frame(width:1,height:14)
-                    Text(accuracy).foregroundStyle(scoreColor)
+                .fixedSize()
+                ViewThatFits(in:.horizontal) {
+                    metricPill(average + " / page",accuracy,scoreColor,fontSize:compact ? 12 : 14)
+                        .fixedSize()
+                    metricPill(average + "/p.",accuracy,scoreColor,fontSize:12)
+                        .fixedSize()
+                    metricPill(average + "/p.",accuracy,scoreColor,fontSize:11)
                 }
-                .padding(.horizontal,compact ? 8 : 10).frame(height:29).fixedSize()
-                .background(palette.accent.opacity(0.065),in:Capsule())
-                VStack(spacing:1) {
-                    Text(average + " / page")
-                    Text(accuracy).foregroundStyle(scoreColor)
-                }
-                .font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit()
-                .padding(.horizontal,4).frame(height:36)
-                .background(palette.accent.opacity(0.065),in:RoundedRectangle(cornerRadius:10))
             }
-            .accessibilityElement(children:.ignore)
-            .accessibilityLabel(metrics == nil ? "En attente de récitation" : "\(average) erreurs par page, \(accuracy) de mots corrects")
-          }
-          .frame(minHeight:44).contentShape(Rectangle())
+            .frame(minHeight:44).contentShape(Rectangle())
         }
         .accessibilityLabel("Historique de la sourate \(reader.reading.chapter.name)")
         .accessibilityValue(metrics == nil ? total : "\(total), \(average) erreurs par page, \(accuracy) de mots corrects")
-        .font(.system(size:compact ? 13 : 14,weight:.semibold,design:.rounded)).monospacedDigit()
-        .lineLimit(1).minimumScaleFactor(0.78)
+        .font(.system(size:compact ? 12 : 14,weight:.semibold,design:.rounded)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.75)
+    }
+
+    private func metricPill(_ average:String,_ accuracy:String,_ score:Color,fontSize:CGFloat) -> some View {
+        HStack(spacing:5) {
+            Text(average)
+            Rectangle().fill(palette.muted.opacity(0.3)).frame(width:1,height:12)
+            Text(accuracy).foregroundStyle(score)
+        }
+        .font(.system(size:fontSize,weight:.semibold,design:.rounded)).monospacedDigit()
+        .padding(.horizontal,6).frame(height:27)
+        .background(palette.accent.opacity(0.065),in:Capsule())
     }
 
     private func tool(_ symbol:String,active:Bool = false) -> some View {
@@ -282,7 +274,7 @@ struct ReaderDock: View {
             .frame(width:46,height:46).background(Palette.sunrise,in:Circle())
             .shadow(color:Palette.guava.opacity(0.26),radius:6,y:3)
             .modifier(ReaderPressFeedback(pressed:primaryPressed && !choices,scale:0.93))
-            .frame(width:64,height:48).contentShape(Rectangle())
+            .frame(width:52,height:48).contentShape(Rectangle())
             .gesture(LongPressGesture(minimumDuration:0.38).exclusively(before:TapGesture()).onEnded { value in
                 switch value {
                 case .first: showModes()
