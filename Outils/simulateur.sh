@@ -54,6 +54,15 @@ capture() {
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+if [[ "${CAPTURES_MASQUE:-false}" == "true" ]]; then
+    capture Premier -PageTest -Suivi -Voile -Ala -Liaison -SansErreur
+    capture Suivant -PageTest -Suivi -Voile -Ala -SansErreur
+    capture Nuit -PageTest -Suivi -Voile -Ala -SansErreur -Nuit
+    capture Erreur -PageTest -Suivi -Voile -Ala
+    capture SansTajwid -PageTest -Suivi -Voile -Ala -SansErreur -SansTajwid
+    capture Visible -PageTest -Suivi -Ala -SansErreur
+    exit 0
+fi
 if [[ "${CAPTURES_SURLIGNAGE:-false}" == "true" ]]; then
     capture Selection -PageTest -Surligner -Selection
     capture Passages -PageTest -Surligner

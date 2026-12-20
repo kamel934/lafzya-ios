@@ -10,6 +10,10 @@ on:
         description: Ne conserver que les captures du simulateur
         type: boolean
         default: false
+      maskedOnly:
+        description: Suivi du dernier mot en récitation masquée
+        type: boolean
+        default: false
       voiceOnly:
         description: Tester le moteur vocal hors connexion sur le simulateur
         type: boolean
@@ -73,6 +77,7 @@ jobs:
         if: inputs.capture
         timeout-minutes: 26
         env:
+          CAPTURES_MASQUE: ${{ inputs.maskedOnly }}
           VERIFIER_VOIX: ${{ inputs.voiceOnly }}
           CAPTURES_SURLIGNAGE: ${{ inputs.highlightsOnly }}
           CAPTURES_TRADUCTION: ${{ inputs.translationOnly }}

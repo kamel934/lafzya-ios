@@ -56,8 +56,9 @@ import AVFAudio
                 .modifier(ReaderChrome(hidden:expanded,offset:-8,animation:chromeAnimation))
             PrintedPage(reader: reader, number: reader.page, selection: reader.position,
                         tajwid: reader.tajwid, night: reader.night,
-                        highlightWord: focusedWord != nil,
-                        highlight: voice.state == .following || translating || (!reader.study.masked && reader.locator == reader.position),
+                        highlightWord: !reader.study.masked && focusedWord != nil,
+                        highlight: !reader.study.masked && (voice.state == .following || translating || reader.locator == reader.position),
+                        recited: voice.active ? reader.study.lastMaskedWord : nil,
                         concealed: reader.study.concealed(on: reader.corpus.mushaf.pages[reader.page - 1]),
                         flagged: reader.study.errorMarks(show:showErrors),
                         passages:visiblePassages, draft:reader.marker,
@@ -454,6 +455,7 @@ private struct PrintedPage: UIViewRepresentable {
     let night: Bool
     let highlightWord: Bool
     let highlight: Bool
+    let recited: Position?
     let concealed: Set<Position>
     let flagged: ErrorMarks
     let passages: [PassageMark]
@@ -488,7 +490,7 @@ private struct PrintedPage: UIViewRepresentable {
             reader.goToPage(reader.page + delta)
         }
         view.show(reader: reader, number: number, selection: selection, tajwid: tajwid,
-                  night: night, highlightWord: highlightWord, highlight: highlight && draft == nil, hidden: concealed,
+                  night: night, highlightWord: highlightWord, highlight: highlight && draft == nil, recited: recited, hidden: concealed,
                   flagged: flagged, passages:passages, draft:draft)
     }
 }
@@ -515,6 +517,22 @@ private final class Paper: UIView {
 
     private var current: [CGRect] = []
     private var previous: [CGRect] = []
+    private var recitedFrame: CGRect?
+
+    func setRecitedWord(_ position: Position?, regions: [WordRegion], number: Int) {
+        let next = position.flatMap { p in
+            regions.first(where: { $0.position == p })?.rect(page:number).insetBy(dx:0, dy:-2.5)
+        }
+        guard next != recitedFrame else { return }
+        let old = recitedFrame
+        recitedFrame = next
+        // Restaurer la calligraphie du mot précédent et colorer uniquement le nouveau.
+        let scale = bounds.width / Mushaf.size.width
+        guard scale > 0 else { setNeedsDisplay(); return }
+        for area in [old, next].compactMap({ $0 }) {
+            setNeedsDisplay(area.applying(CGAffineTransform(scaleX:scale,y:scale)).integral)
+        }
+    }
 
     func setErrors(_ errors: ErrorMarks, regions: [WordRegion], number: Int) {
         var red: [CGRect] = [], gold: [CGRect] = []
@@ -553,7 +571,7 @@ private final class Paper: UIView {
         ctx.restoreGState()
         // Isoler les tracés vectoriels du papier. SourceAtop conserve leur alpha,
         // y compris les bords lissés, et remplace aussi les couleurs du tajwid.
-        let tint = !current.isEmpty || !previous.isEmpty
+        let tint = recitedFrame != nil || !current.isEmpty || !previous.isEmpty
         if tint { ctx.beginTransparencyLayer(auxiliaryInfo:nil) }
         ctx.saveGState()
         ctx.translateBy(x: 0, y: bounds.height)
@@ -565,6 +583,10 @@ private final class Paper: UIView {
             ctx.scaleBy(x:scale,y:scale)
             ctx.setBlendMode(.sourceAtop)
             // La palette de nuit est inversée après composition de la page.
+            if let recitedFrame {
+                ctx.setFillColor(UIColor(rgb:night ? 0x992457 : 0x008552).cgColor)
+                ctx.fill(recitedFrame)
+            }
             ctx.setFillColor(UIColor(rgb:night ? 0x0029A5 : 0x966000).cgColor)
             for frame in previous { ctx.fill(frame) }
             ctx.setFillColor(UIColor(rgb:night ? 0x008782 : 0xCC1633).cgColor)
@@ -711,7 +733,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("Initialisation par code uniquement") }
 
     func show(reader: Reader, number: Int, selection: Position, tajwid: Bool, night: Bool, highlightWord: Bool, highlight: Bool,
-              hidden: Set<Position>, flagged: ErrorMarks, passages:[PassageMark], draft:MarkerDraft?) {
+              recited: Position?, hidden: Set<Position>, flagged: ErrorMarks, passages:[PassageMark], draft:MarkerDraft?) {
         marks.passages = passages
         marks.draft = draft
         let changed = marks.number != number
@@ -760,6 +782,10 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         if changed || errorsChanged {
             paper.setErrors(flagged, regions:marks.regions, number:number)
         }
+        let visibleWord = recited.flatMap { p in
+            hidden.contains(p) || flagged.ink(at:p) != nil ? nil : p
+        }
+        paper.setRecitedWord(visibleWord, regions:marks.regions, number:number)
         marks.night = night
         marks.selection = selection
         marks.showSelection = highlight

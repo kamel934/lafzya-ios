@@ -1566,3 +1566,40 @@ do {
     precondition(r.marker == nil && r.highlights.count == 1)
 }
 print("OK — surlignages, ordre inverse, verset, chevauchement, couleurs, annulation, persistance, pages et éditions.")
+
+do {
+    let suite = "Lafzya-MaskedWord-" + UUID().uuidString
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let study = Study(defaults:prefs, corpus:corpus)
+    let book = try corpus.read(87)
+    let first = Position(chapter:87,verse:6,index:0)
+    let second = Position(chapter:87,verse:6,index:1)
+    let last = Position(chapter:87,verse:6,index:2)
+    study.maskFromWord(first)
+    study.begin(at:first, temporary:true)
+    study.reveal(.word,in:book)
+    precondition(study.lastMaskedWord == nil)
+    study.follow(first,spanStart:nil,in:book)
+    precondition(study.lastMaskedWord == first)
+    study.reveal(.verse,in:book)
+    precondition(study.lastMaskedWord == first && study.revealed.contains(last))
+    study.follow(last,spanStart:second,in:book)
+    precondition(study.lastMaskedWord == last)
+    study.follow(second,spanStart:nil,in:book)
+    precondition(study.lastMaskedWord == second)
+    study.mask(false,at:second)
+    precondition(study.lastMaskedWord == nil)
+    study.maskDuringRecitation(at:second,in:book)
+    precondition(study.lastMaskedWord == second)
+    study.nextExercise(first)
+    precondition(study.lastMaskedWord == nil)
+    study.follow(first,spanStart:nil,in:book)
+    study.finishSession()
+    precondition(study.lastMaskedWord == nil)
+    study.begin(at:first,exam:true,temporary:true)
+    study.follow(first,spanStart:nil,in:book)
+    precondition(study.lastMaskedWord == nil)
+    study.finishSession()
+}
+print("OK — dernier mot au micro, indices, retour en arrière, changement de mode, exercice et arrêt.")

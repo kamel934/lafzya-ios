@@ -158,6 +158,12 @@ enum Reveal { case word, verse }
     private var lastTime: Double = 0
     private var resuming = false
     private var counted: Position?
+
+    // Seul follow() avance ce repère. Un indice ou un changement de sélection ne le déplace pas.
+    var lastMaskedWord: Position? {
+        masked && inSession && !exam ? counted : nil
+    }
+
     private var coverage: [Int: Set<Int>] = [:]
     private var lastSave: Double = 0
 
