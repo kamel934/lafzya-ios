@@ -284,7 +284,9 @@ final class RecitationController {
                 reader.quiz.spoken.formUnion(reader.study.spoken)
                 reader.quiz.errors.append(contentsOf:reader.study.sessionErrors)
             }
-            let report = reader.study.finishSession()
+            // Une page tournée ou un mot touché arrête aussi le micro : le bilan n’a plus sa place à l’écran.
+            let recap = keepTail || !Task.isCancelled || interrupted != nil
+            let report = reader.study.finishSession(in: recap ? reader.corpus.mushaf : nil)
             let show = guided != nil || reader.study.feedback == .silent
             if !testing && !reader.quiz.running && interrupted == nil && show && reader.panel == nil && reader.pending == nil && (report || guided != nil) && failure == nil && (!Task.isCancelled || keepTail || guided?.exam == true) {
                 reader.panel = report ? .report : .emptyReport

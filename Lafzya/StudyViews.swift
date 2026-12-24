@@ -1,13 +1,36 @@
 import SwiftUI
 import Charts
 
-private func chapterNumber(_ n: Double) -> String {
-    if n > 0 && n < 0.1 { return "< 0,1" }
+func chapterNumber(_ n: Double) -> String {
+    if n > 0 && n < 0.1 { return "<\u{202F}0,1" }
     return n.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"fr_FR")))
 }
 
+// Le pourcentage suffit, sa couleur dit le reste.
+struct RateBadge: View {
+    let percent: Double?
+    let night: Bool
+    var height: CGFloat = 24
+    var size: CGFloat = 15.5
+    var margin: CGFloat = 9
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        if let percent, let tint = RateTint(percent:percent,night:night) {
+            let label = chapterNumber(percent) + "\u{202F}%"
+            Text(label)
+                .font(.system(size:size,weight:.bold)).monospacedDigit()
+                .foregroundStyle(Color(uiColor:UIColor(rgb:tint.text)))
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal,margin).frame(height:height)
+                .background(Color(uiColor:UIColor(rgb:tint.fill)),in:Capsule())
+                .animation(reduced ? nil : .easeInOut(duration:0.45),value:tint)
+                .accessibilityLabel(label + " de mots corrects")
+        }
+    }
+}
+
 private extension ChapterSummary {
-    var rate: String { score.map { chapterNumber($0.precisionPercent) + " %" } ?? "—" }
     var average: String { score.map { chapterNumber($0.errorsPerPage) } ?? "—" }
     var pageCount: String { chapterNumber(pages) + (pages >= 2 ? " pages" : " page") }
     var errorCount: String { score == nil ? "Non évaluée" : "\(errors.count) " + (errors.count > 1 ? "erreurs" : "erreur") }
@@ -166,15 +189,7 @@ struct ChapterHistory: View {
                     Text(item.pageCount).font(.caption).foregroundStyle(palette.muted)
                 }
                 Spacer()
-                ZStack {
-                    Circle().stroke(palette.rule,lineWidth:6)
-                    Circle().trim(from:0,to:CGFloat((item.score?.precisionPercent ?? 0)/100))
-                        .stroke(palette.berry,style:StrokeStyle(lineWidth:6,lineCap:.round))
-                        .rotationEffect(.degrees(-90))
-                    Text(item.rate).font(.system(.body,design:.rounded).bold()).monospacedDigit()
-                        .foregroundStyle(palette.precisionColor(item.score?.precisionPercent))
-                        .lineLimit(1).minimumScaleFactor(0.7).padding(5)
-                }.frame(width:80,height:80).accessibilityLabel("Précision \(item.rate)")
+                rate(item,height:34,size:24,margin:12)
             }
             Divider()
             errorControl(item, expanded:$showLive) {
@@ -187,6 +202,14 @@ struct ChapterHistory: View {
             }
             if showLive { details(item.errors) }
         }.padding(16).lafzyaCard(palette)
+    }
+
+    @ViewBuilder private func rate(_ item:ChapterSummary,height:CGFloat,size:CGFloat,margin:CGFloat) -> some View {
+        if let score = item.score {
+            RateBadge(percent:score.precisionPercent,night:palette.night,height:height,size:size,margin:margin)
+        } else {
+            Text("—").font(.headline).foregroundStyle(palette.muted).accessibilityLabel("Non évaluée")
+        }
     }
 
     private func row(_ item:ChapterSummary) -> some View {
@@ -202,8 +225,7 @@ struct ChapterHistory: View {
                     }
                     Spacer(minLength:0)
                     VStack(alignment:.trailing,spacing:5) {
-                        Text(item.rate).font(.headline)
-                            .foregroundStyle(palette.precisionColor(item.score?.precisionPercent))
+                        rate(item,height:28,size:16,margin:10)
                         Text(item.average + " / page").font(.caption).foregroundStyle(palette.muted)
                     }.monospacedDigit().fixedSize()
                     if !item.errors.isEmpty {
@@ -276,16 +298,19 @@ private struct ChapterTrend: View {
                     Text(item.session.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier:"fr_FR"))))
                         .font(.caption).foregroundStyle(palette.muted)
                     Spacer()
-                    Text(accuracy ? item.session.rate : item.session.average + " / page")
-                        .font(.subheadline.bold()).foregroundStyle(accuracy ? palette.precisionColor(item.value) : palette.berry)
+                    if accuracy { RateBadge(percent:item.value,night:palette.night) }
+                    else {
+                        Text(item.session.average + " / page")
+                            .font(.subheadline.bold()).foregroundStyle(palette.accent).frame(height:24)
+                    }
                 }.monospacedDigit()
                 graph(series,selected:item)
                 HStack {
                     if let average = item.average {
                         RoundedRectangle(cornerRadius:1).fill(amber).frame(width:14,height:3)
                         Text("Moy. 5 séances")
-                        Text(chapterNumber(average) + (accuracy ? " %" : " / page")).bold()
-                            .foregroundStyle(accuracy ? palette.precisionColor(average) : amber)
+                        if accuracy { RateBadge(percent:average,night:palette.night,height:20,size:12,margin:7) }
+                        else { Text(chapterNumber(average) + " / page").bold().foregroundStyle(palette.accent) }
                     } else {
                         Text("Séance \(item.index+1) sur \(series.count)")
                     }
@@ -298,6 +323,14 @@ private struct ChapterTrend: View {
         .onChange(of:period) { _,_ in selection = nil }
     }
 
+    // Chaque séance garde la couleur de sa précision, y compris sur la courbe des erreurs.
+    private func dot(_ point:TrendPoint,size:CGFloat) -> some View {
+        let tint = RateTint(percent:point.session.score?.precisionPercent,night:palette.night)
+        return Circle().fill(tint.map { Color(uiColor:UIColor(rgb:$0.fill)) } ?? palette.muted)
+            .overlay(Circle().strokeBorder(palette.accent.opacity(size > 10 ? 0.9 : 0.35),lineWidth:size > 10 ? 1.6 : 0.8))
+            .frame(width:size,height:size)
+    }
+
     private func graph(_ series:[TrendPoint],selected:TrendPoint) -> some View {
         let top = accuracy ? 100.0 : max(1.0,ceil(series.map(\.value).max() ?? 1))
         let bottom = accuracy ? max(0.0,min(90.0,floor((series.map(\.value).min() ?? 0)/10)*10)) : 0.0
@@ -305,7 +338,7 @@ private struct ChapterTrend: View {
             ForEach(series) { point in
                 LineMark(x:.value("Séance",point.index),y:.value("Résultat",point.value),
                          series:.value("Série","Résultat"))
-                    .foregroundStyle(palette.berry).lineStyle(StrokeStyle(lineWidth:1.8,lineJoin:.round))
+                    .foregroundStyle(palette.muted.opacity(0.55)).lineStyle(StrokeStyle(lineWidth:1.8,lineJoin:.round))
                 if let mean = point.average {
                     LineMark(x:.value("Séance",point.index),y:.value("Moyenne",mean),
                              series:.value("Série","Moyenne"))
@@ -313,10 +346,10 @@ private struct ChapterTrend: View {
                 }
                 if point.index == selected.index || series.count < 50 {
                     PointMark(x:.value("Séance",point.index),y:.value("Résultat",point.value))
-                        .foregroundStyle(palette.berry).symbolSize(point.index == selected.index ? 58 : 13)
+                        .symbol { dot(point,size:point.index == selected.index ? 14 : series.count > 20 ? 6 : 9) }
                 }
             }
-            RuleMark(x:.value("Sélection",selected.index)).foregroundStyle(palette.berry.opacity(0.22))
+            RuleMark(x:.value("Sélection",selected.index)).foregroundStyle(palette.muted.opacity(0.3))
         }
         .chartXAxis(.hidden)
         .chartXScale(domain:0...max(1,series.count-1),range:.plotDimension(startPadding:6,endPadding:6))
@@ -325,45 +358,6 @@ private struct ChapterTrend: View {
         .chartXSelection(value:$selection)
         .frame(height:120)
         .accessibilityLabel(accuracy ? "Précision par séance en pourcentage" : "Erreurs par page au fil des séances")
-    }
-}
-
-struct DockAction: View {
-    let title: String
-    let symbol: String
-
-    var body: some View {
-        VStack(spacing:3) {
-            Image(systemName:symbol).font(.system(size:17,weight:.medium))
-            Text(title).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
-    }
-}
-
-struct RevealBar: View {
-    let reader: Reader
-    private var palette: Palette { Palette(night:reader.night) }
-
-    var body: some View {
-        if reader.study.prompt != nil {
-            HStack(spacing:0) {
-                revealButton(.word,"Dévoiler le prochain mot")
-                Rectangle().fill(palette.rule).frame(width:1,height:18)
-                revealButton(.verse,"Dévoiler jusqu’à la fin du verset masqué")
-            }.background(palette.panel,in:Capsule())
-        } else {
-            Text("Fin du Coran").font(.footnote).foregroundStyle(palette.muted)
-        }
-    }
-
-    private func revealButton(_ choice: Reveal, _ hint: String) -> some View {
-        Button { reader.disclose(choice) } label: {
-            Image(systemName:choice == .word ? "chevron.left" : "chevron.left.2")
-                .font(.system(size:17,weight:.semibold)).foregroundStyle(palette.berry)
-                .frame(width:45,height:36)
-                .frame(height:44).contentShape(Rectangle())
-        }.accessibilityLabel(hint)
     }
 }
 

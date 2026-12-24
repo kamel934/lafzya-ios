@@ -56,6 +56,8 @@ struct Timings: Decodable {
     private struct Store: Codable {
         var categories: Set<Category>?
         var acquired: [Int:Int]?
+        var chosen: [Int]?
+        var removed: Set<Int>?
         var seen: [Int:Int] = [:]
         var cards: [Int:Card] = [:]
         var fast: [Int:Double]?
@@ -260,9 +262,9 @@ struct Timings: Decodable {
     }
     func isAcquired(_ p: Position) -> Bool { state.acquired?[term(p)] != nil }
     func available(_ p: Position) -> Bool {
-        guard !isAcquired(p), hasTranslation(p) else { return false }
+        guard !isAcquired(p), hasTranslation(p), state.removed?.contains(term(p)) != true else { return false }
         guard let kind = category(p) else { return vocabulary.categories.isEmpty }
-        return categories.contains(kind)
+        return categories.contains(kind) || isChosen(p)
     }
     // Une carte partagée entre plusieurs paquets garde sa note et son échéance.
     // Ne jamais assimiler toute la famille d’un verbe à une forme déjà connue.
@@ -276,6 +278,29 @@ struct Timings: Decodable {
     }
     private func position(for k: Int) -> Position {
         .occurrence(state.seen[k] ?? k)
+    }
+
+    // « À apprendre », dans la fiche d’un mot. Le mot choisi passe avant les autres nouveautés, même si
+    // sa catégorie n’est pas cochée. Retiré, il n’est plus proposé et garde ses réponses.
+    var chosen: [Position] { (state.chosen ?? []).map(position(for:)).filter(available) }
+    func isChosen(_ p: Position) -> Bool { state.chosen?.contains(term(p)) == true }
+    func isStudied(_ p: Position) -> Bool { available(p) && (isChosen(p) || state.cards[term(p)] != nil) }
+    func setStudied(_ value: Bool, for p: Position) {
+        guard hasTranslation(p), value != isStudied(p) else { return }
+        let k = term(p)
+        previous = nil
+        if value {
+            state.acquired?[k] = nil
+            state.removed?.remove(k)
+            if !isChosen(p) { state.chosen = (state.chosen ?? []) + [k] }
+            // La carte montre le verset où le mot a été choisi.
+            state.seen[k] = p.order
+        } else {
+            state.chosen?.removeAll { $0 == k }
+            state.session?.removeAll { term($0) == k }
+            if state.cards[k] != nil { state.removed = (state.removed ?? []).union([k]) }
+        }
+        persist()
     }
 
     func isFunctionWord(_ p: Position) -> Bool {
@@ -322,6 +347,15 @@ struct Timings: Decodable {
             pending = ranked.map { $0.position }
         }
 
+        // Les mots choisis dans leur fiche passent en premier, dans l’ordre des choix.
+        var result = [Position]()
+        if !shuffle, let chosen = state.chosen, !chosen.isEmpty {
+            let picked = pending.filter(isChosen)
+            result = chosen.compactMap { k in picked.first { term($0) == k } }
+            pending.removeAll(where: isChosen)
+            for p in result { seenFamilies.insert(families[term(p)] ?? term(p)) }
+        }
+
         // Les variantes déjà rencontrées reviennent après les formes distinctes.
         var content = [Position](), tools = [Position]()
         var otherContent = [Position](), otherTools = [Position]()
@@ -340,9 +374,10 @@ struct Timings: Decodable {
         // Une place sur cinq pour les mots-outils. Le rythme continue même
         // avec une limite de 1 carte/jour ou lorsqu’on change de paquet.
         let offset = freshOnly ? state.cards.count : 0
-        var result = [Position]()
         var i = 0, j = 0
-        let cap = freshOnly ? min(allowance, pending.count) : pending.count
+        let count = result.count + pending.count
+        let cap = freshOnly ? min(allowance, count) : count
+        result = Array(result.prefix(cap))
         while result.count < cap {
             if i == content.count || (j < tools.count && (offset + result.count) % 5 == 4) {
                 result.append(tools[j])
@@ -436,7 +471,8 @@ struct Timings: Decodable {
     func dailyDeck(_ priority:[Position], fallback:[Position]) -> [Position] {
         var used = Set<Int>()
         let extra = session.filter { nextDate($0) != nil }
-        return ((priority.isEmpty ? fallback : priority) + due + extra).filter { available($0) && used.insert(term($0)).inserted }
+        let base = priority.isEmpty ? fallback : priority
+        return (chosen + base + due + extra).filter { available($0) && used.insert(term($0)).inserted }
     }
 
     func forecast(now:Date = Date(),calendar:Calendar = .current) -> [Int] {

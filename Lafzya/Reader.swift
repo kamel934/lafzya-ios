@@ -7,6 +7,37 @@ enum Panel: String, Identifiable {
     var id: String { rawValue }
 }
 
+// La première ligne de la barre porte un seul message à la fois, toujours à la même hauteur.
+enum ReaderLine: Equatable {
+    case resume, pause, alert, undo, note, hidden, preparing, searching, ambiguous, translation, outcome, progress
+
+    struct State {
+        var microphone = ListeningState.off
+        var interrupted = false, paused = false, flagged = false
+        var undo = false, note = false
+        var masked = false, exam = false
+        var recognized = false
+        var translation = false, outcome = false
+    }
+
+    // Du plus urgent au plus calme. Une page cachée ne laisse jamais passer la traduction.
+    init(_ now: State) {
+        let live = now.microphone != .off
+        if now.interrupted && !live { self = .resume }
+        else if now.paused && live { self = .pause }
+        else if now.flagged && !now.exam { self = .alert }
+        else if now.undo { self = .undo }
+        else if now.note { self = .note }
+        else if now.masked && !now.exam { self = .hidden }
+        else if live && !now.recognized && now.microphone != .stopping {
+            self = now.microphone == .preparing ? .preparing : now.microphone == .ambiguous ? .ambiguous : .searching
+        }
+        else if now.translation && !now.masked && !now.exam { self = .translation }
+        else if now.outcome && !live { self = .outcome }
+        else { self = .progress }
+    }
+}
+
 @Observable final class Reader {
     private(set) var corpus: Corpus
     private(set) var bookmarks: [Position]
@@ -20,6 +51,8 @@ enum Panel: String, Identifiable {
     let learning: Learning
     var course: Course { study.course }
     let quiz = QuizSession()
+    // Ouverte à la première fiche de mot, jamais au lancement.
+    @ObservationIgnored private(set) lazy var roots = Roots(directory: corpus.mushaf.pdf.deletingLastPathComponent())
     var surpriseQueue: [Drill] = []
     private(set) var reading: Reading
     private(set) var position: Position
@@ -43,9 +76,13 @@ enum Panel: String, Identifiable {
 
     func showsTranslation(manual: Bool, playback: Bool, microphone: ListeningState) -> Bool {
         guard !study.masked, !study.exam else { return false }
-        if playback { return true }
-        if microphone == .off { return manual }
-        return microphone == .following && translateWhileReciting
+        if playback { return translateWhileReciting }
+        switch microphone {
+        case .off: return manual
+        case .following: return translateWhileReciting
+        // La phrase reste en place quand Lafzya cherche de nouveau le passage.
+        case .preparing, .searching, .ambiguous, .stopping: return translateWhileReciting && !study.spoken.isEmpty
+        }
     }
 
     func clearWordSelection() { selectedWord = nil }
@@ -105,6 +142,18 @@ enum Panel: String, Identifiable {
 
     var edition: Edition { corpus.mushaf.edition }
     var section: (juz: Int, hizb: Int) { corpus.partitions.numbers(at: position) }
+    // « Al-A’la, verset 7 ». Une basmala liminaire ne porte que le nom de sa sourate.
+    func place(_ first: Position, through last: Position? = nil) -> String {
+        let end = last ?? first
+        let name = corpus.chapters[first.chapter - 1].name
+        if first.chapter != end.chapter {
+            return "\(name), verset \(max(1, first.verse)) à \(corpus.chapters[end.chapter - 1].name), verset \(max(1, end.verse))"
+        }
+        if end.verse == 0 { return name }
+        let from = max(1, first.verse)
+        return name + (from == end.verse ? ", verset \(from)" : ", versets \(from) à \(end.verse)")
+    }
+
     var bookmarkHere: Position? {
         let n = page
         return bookmarks.first { corpus.mushaf.page(of: $0) == n }
@@ -189,6 +238,7 @@ enum Panel: String, Identifiable {
 
     func choose(_ next: Position, focusWord: Bool = false) {
         guard reading.contains(next) else { return }
+        study.clearOutcome()
         if next.chapter != position.chapter {
             priorChapters.removeAll { $0.chapter == next.chapter }
             priorChapters.insert(position, at: 0)
@@ -220,11 +270,11 @@ enum Panel: String, Identifiable {
     var hasPreviousWord: Bool { position != .start }
     var hasNextWord: Bool { position.chapter < corpus.chapters.count || position != reading.last }
 
-    func step(_ delta: Int) {
+    func step(_ delta: Int, focusWord: Bool = false) {
         let offset = reading.distance(position) + delta
-        if offset < 0 { open(position.chapter - 1, fromEnd: true) }
-        else if offset >= reading.wordCount { open(position.chapter + 1) }
-        else { choose(reading.position(at: offset)) }
+        if offset < 0 { open(position.chapter - 1, fromEnd: true, focusWord: focusWord) }
+        else if offset >= reading.wordCount { open(position.chapter + 1, focusWord: focusWord) }
+        else { choose(reading.position(at: offset), focusWord: focusWord) }
     }
 
     // Les basmalas liminaires non numérotées ne sont pas un verset supplémentaire.
@@ -243,8 +293,8 @@ enum Panel: String, Identifiable {
         return Position(chapter:chapter.id, verse:n, index:0)
     }
 
-    func stepTranslation(_ delta: Int) {
-        if let next = adjacentVerse(delta) { select(next) }
+    func stepTranslation(_ delta: Int, focusWord: Bool = false) {
+        if let next = adjacentVerse(delta) { select(next, focusWord: focusWord) }
     }
 
     func toggleSaved() {
@@ -293,6 +343,12 @@ enum Panel: String, Identifiable {
         let n = Int(seconds)
         return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
                          : String(format: "%02d:%02d", n / 60, n % 60)
+    }
+
+    // Au repos, des secondes qui défilent attireraient l’œil pour rien.
+    static func minutes(_ seconds: Double) -> String {
+        let n = max(0, Int(seconds / 60))
+        return n < 60 ? "\(n)\u{00A0}min" : String(format: "%d\u{00A0}h\u{00A0}%02d", n / 60, n % 60)
     }
 
     func resume(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {

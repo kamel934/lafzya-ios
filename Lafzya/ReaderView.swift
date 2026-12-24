@@ -10,17 +10,15 @@ import AVFAudio
     @State private var expanded = false
     @State private var lensOpen = false
     @AppStorage("welcomeCompleted") private var welcomeCompleted = false
-    @State private var editingAudio = false
+    @State private var sheet: ReaderSheet?
     @State private var historyChapter: Chapter?
     @State private var safeInsets = EdgeInsets()
-    @State private var choices = false
-    @State private var selectedMode: ReaderMode?
-    @AppStorage("reader.mode") private var mode = ReaderMode.recite
     @State private var speaker = SurahPlayer()
     @AppStorage("showErrorMarks") private var showErrors = true
     private var chromeAnimation: Animation? { reduceMotion ? nil : .easeOut(duration:0.13) }
+    private var sheetAnimation: Animation? { reduceMotion ? nil : .easeOut(duration:0.2) }
     private var canRead: Bool {
-        scenePhase == .active && welcomeCompleted && !editingAudio && historyChapter == nil &&
+        scenePhase == .active && welcomeCompleted && sheet != .listen && historyChapter == nil &&
         reader.panel == nil && !reader.study.masked && !reader.study.exam
     }
     private var visiblePassages: [PassageMark] {
@@ -37,27 +35,29 @@ import AVFAudio
             let insets = expanded ? safeInsets : area.safeAreaInsets
             readingSurface
                 .padding(.top,insets.top)
-                // Conserver au moins 20 points devant l’indicateur d’accueil.
-                .padding(.bottom,insets.bottom > 0 ? max(20,insets.bottom - 12) : 4)
+                .padding(.bottom,ReaderLayout.margin(bottom:insets.bottom))
                 .ignoresSafeArea(.container,edges:.vertical)
                 .onChange(of:area.safeAreaInsets,initial:true) { _, value in
                     if !expanded { safeInsets = value }
                 }
         }
+        // « Reprendre » se trouve dans la barre : une pause ou une interruption la fait revenir.
+        .onChange(of:voice.paused) { _,paused in if paused { setFullScreen(false) } }
+        .onChange(of:voice.interrupted != nil) { _,stopped in if stopped { setFullScreen(false) } }
         .statusBarHidden(expanded)
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
-        .background(palette.paper.ignoresSafeArea())
+        .background(palette.bar.page.ignoresSafeArea())
         .foregroundStyle(Color(uiColor:palette.ink))
     }
 
+    // La page garde la même place dans tous les états. Seul le contenu de la barre change.
     private var readingSurface: some View {
-        VStack(spacing: 0) {
-            toolbar.disabled(reader.study.exam || reader.marker != nil)
-                .modifier(ReaderChrome(hidden:expanded,offset:-8,animation:chromeAnimation))
+        ZStack(alignment:.bottom) {
             PrintedPage(reader: reader, number: reader.page, selection: reader.position,
                         tajwid: reader.tajwid, night: reader.night,
                         highlightWord: !reader.study.masked && focusedWord != nil,
-                        highlight: !reader.study.masked && (voice.state == .following || translating || reader.locator == reader.position),
+                        highlight: !reader.study.masked && !voice.active &&
+                            (translating || speaker.active || reader.locator == reader.position),
                         recited: voice.active ? reader.study.lastMaskedWord : nil,
                         concealed: reader.study.concealed(on: reader.corpus.mushaf.pages[reader.page - 1]),
                         flagged: reader.study.errorMarks(show:showErrors),
@@ -68,68 +68,24 @@ import AVFAudio
                             } else if reader.marker?.end != end { reader.pickMarkerWord(end) }
                             lensOpen = false
                         },
-                        reveal: { speaker.stop(); voice.stop(); setFullScreen(false); lensOpen = true }, toggle: { setFullScreen(!expanded) },
+                        // Fiche ouverte, un simple toucher suffit pour changer de mot. Ailleurs, il la ferme.
+                        picking: sheet == .word,
+                        reveal: { speaker.stop(); voice.stop(); setFullScreen(false); lensOpen = true },
+                        toggle: { if sheet == .word { withAnimation(sheetAnimation) { sheet = nil } } else { setFullScreen(!expanded) } },
                         manualTurn: { speaker.stop(); voice.stop() })
                 .id(reader.edition)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .top) {
-                    if let p = voice.interrupted, !voice.active {
-                        HStack(spacing: 10) {
-                            Button { voice.continueFromPause(reader) } label: {
-                                VStack {
-                                    Label("Reprendre · \(p.chapter):\(p.verse)",systemImage:"mic.fill").font(.subheadline.bold())
-                                    if !voice.context.isEmpty { Text(voice.context).font(.custom(Typeface.hafs, fixedSize:21)) }
-                                }
-                            }
-                            Button { voice.dismissResume() } label: {
-                                Image(systemName:"xmark").frame(width:44,height:44)
-                            }.accessibilityLabel("Fermer")
-                        }
-                        .buttonStyle(.plain).padding(.leading,16).padding(.vertical,6)
-                        .foregroundStyle(.white).background(Palette.mulberry,in:RoundedRectangle(cornerRadius:20))
-                    } else if voice.paused {
-                        Button { voice.resume(reader.study) } label: {
-                            Label((reader.study.latest?.kind.title ?? "Pause") + " · Reprendre", systemImage: "play.fill")
-                                .font(.subheadline.bold()).padding(12)
-                                .foregroundStyle(.white).background(Palette.mulberry, in: Capsule())
-                        }.padding(.top, 5)
-                    } else if let issue = reader.study.latest, !reader.study.exam {
-                        Button { reader.study.clearNotice() } label: {
-                            Label("\(issue.kind.title) · \(issue.position.chapter):\(issue.position.verse) · mot \(issue.position.index + 1)",
-                                  systemImage: "exclamationmark.circle")
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .foregroundStyle(.white).background(Palette.mulberry, in: Capsule())
-                        }
-                        .padding(.top, 5)
-                        .task(id: issue.id) {
-                            try? await Task.sleep(for: .seconds(3))
-                            if !Task.isCancelled && reader.study.latest?.id == issue.id { reader.study.clearNotice() }
-                        }
-                    }
-                }
                 .accessibilityAction(.escape) { setFullScreen(false) }
+                .accessibilityHidden(sheet != nil && sheet != .word)
+                .padding(.bottom,ReaderLayout.dock)
             Group {
                 if let draft = reader.marker { MarkerControls(reader:reader,draft:draft) }
                 else { dock }
-            }.frame(height:ReaderDock.height)
-                .modifier(ReaderChrome(hidden:expanded,offset:8,animation:chromeAnimation))
-        }
-        .overlay {
+            }.modifier(ReaderChrome(hidden:expanded,animation:chromeAnimation))
             if expanded {
-                VStack(spacing:0) {
-                    Color.clear.frame(height:48).contentShape(Rectangle()).onTapGesture { setFullScreen(false) }
-                    Spacer()
-                    Color.clear.frame(height:ReaderDock.height).contentShape(Rectangle()).onTapGesture { setFullScreen(false) }
-                }.accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment:.bottomTrailing) {
-            if choices {
-                ModeChoices(mode:mode) { selection in
-                    withAnimation(chromeAnimation) { choices = false }
-                    if let selection { mode = selection; selectedMode = selection }
-                }.transition(.opacity)
+                Color.clear.frame(height:ReaderLayout.dock).contentShape(Rectangle())
+                    .onTapGesture { setFullScreen(false) }
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -241,7 +197,18 @@ import AVFAudio
                 if let key = reader.course.revision.first { reader.course.credit(key) }
                 reader.panel = .planning
             }
-            else if args.contains("-Modes") { choices = true }
+            else if args.contains("-Modes") { sheet = .modes }
+            else if args.contains("-Options") { sheet = .options }
+            else if args.contains("-Francais") {
+                lensOpen = true
+                sheet = .page
+            }
+            else if args.contains("-Fiche") {
+                let word = Position(chapter:86,verse:4,index:5)
+                reader.open(86,at:word,focusWord:true)
+                lensOpen = true
+                sheet = .word
+            }
             else if args.contains("-Reglages") { reader.panel = .options }
             else if args.contains("-Programme") { reader.panel = .program }
             else if args.contains("-Quiz") { reader.panel = .quiz }
@@ -278,7 +245,7 @@ import AVFAudio
                 } else if args.contains("-RetourLigne") {
                     reader.open(112, at: Position(chapter:112,verse:2,index:1))
                 }
-                reader.study.begin(at: reader.position, temporary:true)
+                reader.study.begin(at: reader.position, temporary:!args.contains("-Fin"))
                 for region in reader.corpus.mushaf.pages[reader.page-1]
                     where region.position.chapter == reader.position.chapter &&
                           region.position.verse > 0 && region.position.order <= reader.position.order {
@@ -293,7 +260,8 @@ import AVFAudio
                 if args.contains("-Voile") {
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
                 }
-                voice.simulateLock()
+                if args.contains("-Fin") { reader.study.finishSession(in:reader.corpus.mushaf) }
+                else { voice.simulateLock() }
                 if args.contains("-HistoriqueSourate") { historyChapter = reader.reading.chapter }
             } else if !args.contains("-Tourner") {
                 reader.select(reader.position, focusWord:true)
@@ -305,6 +273,13 @@ import AVFAudio
             guard let change = reader.markerUndo else { return }
             try? await Task.sleep(for:.seconds(5))
             if !Task.isCancelled && reader.markerUndo?.id == change.id { reader.markerUndo = nil }
+        }
+        // La fin d’une pause ou d’un test relance aussi la minuterie.
+        .task(id:[reader.study.latest?.id ?? "",voice.paused ? "pause" : "",reader.study.exam ? "test" : ""]) {
+            guard let issue = reader.study.latest, !voice.paused, !reader.study.exam else { return }
+            try? await Task.sleep(for: .seconds(3))
+            // En pause, le signalement attend que la récitation reprenne.
+            if !Task.isCancelled && !voice.paused && reader.study.latest?.id == issue.id { reader.study.clearNotice() }
         }
         .task(id: reader.locator) {
             guard reader.locator != nil else { return }
@@ -318,7 +293,7 @@ import AVFAudio
             if editing {
                 expanded = false
                 lensOpen = false
-                choices = false
+                sheet = nil
                 reader.locator = nil
             }
         }
@@ -326,7 +301,7 @@ import AVFAudio
             if panel != nil {
                 reader.marker = nil
                 reader.markerUndo = nil
-                choices = false
+                sheet = nil
                 expanded = false
                 speaker.stop()
                 voice.stop()
@@ -366,8 +341,8 @@ import AVFAudio
     }
 
     private var dock: some View {
-        ReaderDock(reader:reader, voice:voice, speaker:speaker, lensOpen:$lensOpen,
-                   showErrors:$showErrors, mode:mode, choices:$choices, selectedMode:$selectedMode, focusedWord:focusedWord, translating:translating, settings:$editingAudio,
+        ReaderDock(reader:reader, voice:voice, speaker:speaker, lensOpen:$lensOpen, showErrors:$showErrors, sheet:$sheet,
+                   focusedWord:focusedWord, translating:translating,
                    openHistory:{ historyChapter = reader.reading.chapter })
             .onChange(of:speaker.playhead) { _, head in
                 guard let head, speaker.active else { return }
@@ -378,69 +353,15 @@ import AVFAudio
                 Button("Fermer",role:.cancel) {}
             } message: { Text(speaker.message ?? "") }
     }
-
-    private var toolbarDetail: String {
-        if let drill = voice.drill, drill.courseTail != nil {
-            let from = drill.first.verse, to = drill.last.verse
-            let verses = from == to ? "Verset \(from)" : "Versets \(from) à \(to)"
-            return "\(verses)  ·  Page \(reader.page)"
-        }
-        return "Page \(reader.page)  ·  Juz \(reader.section.juz)  ·  Hizb \(reader.section.hizb)"
-    }
-
-    private var toolbar: some View {
-        HStack(spacing: 0) {
-            optionsMenu
-            Button { reader.panel = .chapters } label: {
-                VStack(spacing: 1) {
-                    HStack(spacing: 7) {
-                        Text(reader.reading.chapter.name)
-                            .font(.system(size: 21, weight: .bold, design: .serif))
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.berry)
-                    }
-                    Text(toolbarDetail)
-                        .font(.system(size: 12, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(palette.muted)
-                }
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("\(reader.reading.chapter.name), \(toolbarDetail)")
-            .accessibilityHint("Choisir une page, une sourate ou un verset")
-            Button { reader.toggleBookmark() } label: {
-                Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
-                    .foregroundStyle(reader.bookmarkHere == nil ? palette.accent : palette.berry)
-                    .contentTransition(.opacity)
-                    .animation(chromeAnimation,value:reader.bookmarkHere != nil)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(ReaderControlStyle())
-            .accessibilityLabel(reader.bookmarkHere == nil ? "Ajouter un marque-page" : "Retirer le marque-page")
-        }
-        .font(.system(size: 18, weight: .medium))
-        .buttonStyle(.plain)
-        .foregroundStyle(palette.accent)
-        .padding(.horizontal, 12)
-        .frame(height: 48)
-    }
-
-    private var optionsMenu: some View {
-        Button { reader.panel = .home } label: {
-            Image(systemName: "line.3.horizontal").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.accessibilityLabel("Accueil, statistiques et réglages")
-    }
 }
 
-// Ces deux barres gardent leur place dans la pile pendant le fondu.
+// En plein écran la barre s’efface sans libérer sa place, la page reste donc immobile.
 private struct ReaderChrome: ViewModifier {
     let hidden: Bool
-    let offset: CGFloat
     let animation: Animation?
     func body(content: Content) -> some View {
         content.opacity(hidden ? 0 : 1)
-            .offset(y:hidden ? offset : 0)
+            .offset(y:hidden ? 8 : 0)
             .animation(animation,value:hidden)
             .allowsHitTesting(!hidden)
             .accessibilityHidden(hidden)
@@ -461,6 +382,7 @@ private struct PrintedPage: UIViewRepresentable {
     let passages: [PassageMark]
     let draft: MarkerDraft?
     let extend: (Position,Position) -> Void
+    let picking: Bool
     let reveal: () -> Void
     let toggle: () -> Void
     let manualTurn: () -> Void
@@ -482,6 +404,7 @@ private struct PrintedPage: UIViewRepresentable {
             reveal()
         }
         view.toggleDisplay = toggle
+        view.picking = picking
         view.exam = reader.study.exam
         view.masked = reader.study.masked
         view.turnPage = { delta in
@@ -517,34 +440,18 @@ private final class Paper: UIView {
 
     private var current: [CGRect] = []
     private var previous: [CGRect] = []
-    private var recitedFrame: CGRect?
-
-    func setRecitedWord(_ position: Position?, regions: [WordRegion], number: Int) {
-        let next = position.flatMap { p in
-            regions.first(where: { $0.position == p })?.rect(page:number).insetBy(dx:0, dy:-2.5)
-        }
-        guard next != recitedFrame else { return }
-        let old = recitedFrame
-        recitedFrame = next
-        // Restaurer la calligraphie du mot précédent et colorer uniquement le nouveau.
-        let scale = bounds.width / Mushaf.size.width
-        guard scale > 0 else { setNeedsDisplay(); return }
-        for area in [old, next].compactMap({ $0 }) {
-            setNeedsDisplay(area.applying(CGAffineTransform(scaleX:scale,y:scale)).integral)
-        }
-    }
 
     func setErrors(_ errors: ErrorMarks, regions: [WordRegion], number: Int) {
-        var red: [CGRect] = [], gold: [CGRect] = []
+        var red: [CGRect] = [], rose: [CGRect] = []
         for region in regions {
             guard let ink = errors.ink(at: region.position) else { continue }
             // Inclure les signes vocaliques sans atteindre la ligne voisine.
             let frame = region.rect(page:number).insetBy(dx:-1, dy:-2.5)
-            if ink == .current { red.append(frame) } else { gold.append(frame) }
+            if ink == .current { red.append(frame) } else { rose.append(frame) }
         }
-        guard current != red || previous != gold else { return }
+        guard current != red || previous != rose else { return }
         current = red
-        previous = gold
+        previous = rose
         setNeedsDisplay()
     }
 
@@ -552,9 +459,9 @@ private final class Paper: UIView {
         guard let ctx = UIGraphicsGetCurrentContext(), let page else { return }
         let scale = bounds.width / Mushaf.size.width
         ctx.saveGState()
-        // Préparer le fond avant l’inversion pour préserver les composantes RVB
+        // Le blanc devient noir la nuit : l’inversion finale garde les composantes RVB
         // du tajwid, y compris les bleus et les rouges aux canaux nuls.
-        ctx.setFillColor((night ? UIColor(rgb: 0xE0EFDF) : UIColor.white).cgColor)
+        ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(bounds)
         // Poser les couleurs sur le papier avant de tracer les lettres et les erreurs.
         ctx.saveGState()
@@ -571,7 +478,7 @@ private final class Paper: UIView {
         ctx.restoreGState()
         // Isoler les tracés vectoriels du papier. SourceAtop conserve leur alpha,
         // y compris les bords lissés, et remplace aussi les couleurs du tajwid.
-        let tint = recitedFrame != nil || !current.isEmpty || !previous.isEmpty
+        let tint = !current.isEmpty || !previous.isEmpty
         if tint { ctx.beginTransparencyLayer(auxiliaryInfo:nil) }
         ctx.saveGState()
         ctx.translateBy(x: 0, y: bounds.height)
@@ -583,11 +490,7 @@ private final class Paper: UIView {
             ctx.scaleBy(x:scale,y:scale)
             ctx.setBlendMode(.sourceAtop)
             // La palette de nuit est inversée après composition de la page.
-            if let recitedFrame {
-                ctx.setFillColor(UIColor(rgb:night ? 0x992457 : 0x008552).cgColor)
-                ctx.fill(recitedFrame)
-            }
-            ctx.setFillColor(UIColor(rgb:night ? 0x0029A5 : 0x966000).cgColor)
+            ctx.setFillColor(UIColor(rgb:night ? 0x1A655D : 0xC4616F).cgColor)
             for frame in previous { ctx.fill(frame) }
             ctx.setFillColor(UIColor(rgb:night ? 0x008782 : 0xCC1633).cgColor)
             for frame in current { ctx.fill(frame) }
@@ -610,8 +513,8 @@ private final class Marks: UIView {
     var regions: [WordRegion] = []
     var words: [Word] = []
     var selection: Position?
-    var showSelection = false
-    var showWord = false
+    var showVerse = false
+    var word: Position?
     var hiddenWords: Set<Position> = []
     var flagged: ErrorMarks = ErrorMarks()
     var night = false
@@ -637,8 +540,8 @@ private final class Marks: UIView {
         ctx.scaleBy(x: scale, y: scale)
         if let selection = draft?.selection { drawDraft(selection) }
         if !hiddenWords.isEmpty {
-            let paperColor = UIColor(rgb: night ? 0x1F1020 : 0xffffff)
-            let guide = UIColor(rgb: night ? 0x503047 : 0xF0E7EB)
+            let paperColor = night ? UIColor.black : .white
+            let guide = UIColor(rgb: night ? 0x352D32 : 0xECE6EA)
             var lines: [CGRect] = []
             paperColor.setFill()
             for item in regions where hiddenWords.contains(item.position) {
@@ -655,19 +558,20 @@ private final class Marks: UIView {
                 ctx.fill(CGRect(x: line.minX, y: line.maxY, width: line.width, height: 0.7))
             }
         }
-        guard showSelection, let selection, !hiddenWords.contains(selection),
-              let area = regions.first(where: { $0.position == selection }) else { return }
-        var excluded = hiddenWords
-        for item in regions where item.position.key == selection.key && flagged.ink(at:item.position) != nil {
-            excluded.insert(item.position)
+        // Un gris bleuté discret : le verset choisi ou écouté, puis le mot suivi.
+        if showVerse, let selection, !hiddenWords.contains(selection) {
+            var excluded = hiddenWords
+            for item in regions where item.position.key == selection.key && flagged.ink(at:item.position) != nil {
+                excluded.insert(item.position)
+            }
+            UIColor(rgb: night ? 0xCFD6FA : 0x29446C).withAlphaComponent(night ? 0.14 : 0.075).setFill()
+            for band in WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: excluded) {
+                UIBezierPath(roundedRect: band.insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
+            }
         }
-        let bands = WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: excluded)
-        UIColor(rgb: night ? 0xFFD4DC : 0xA6335C).withAlphaComponent(night ? 0.085 : 0.060).setFill()
-        for band in bands {
-            UIBezierPath(roundedRect: band.insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
-        }
-        guard showWord, !excluded.contains(selection) else { return }
-        UIColor(rgb: 0xFF992E).withAlphaComponent(night ? 0.28 : 0.215).setFill()
+        guard let word, !hiddenWords.contains(word), flagged.ink(at:word) == nil,
+              let area = regions.first(where: { $0.position == word }) else { return }
+        UIColor(rgb: night ? 0xD7DEFC : 0x55698C).withAlphaComponent(night ? 0.27 : 0.20).setFill()
         UIBezierPath(roundedRect: area.rect(page: number).insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
     }
 }
@@ -690,6 +594,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     private var restingX: CGFloat = 0
     var exam = false
     var masked = false
+    var picking = false
     var selectWord: ((Position) -> Void)?
     var toggleDisplay: (() -> Void)?
     var turnPage: ((Int) -> Void)?
@@ -782,14 +687,11 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         if changed || errorsChanged {
             paper.setErrors(flagged, regions:marks.regions, number:number)
         }
-        let visibleWord = recited.flatMap { p in
-            hidden.contains(p) || flagged.ink(at:p) != nil ? nil : p
-        }
-        paper.setRecitedWord(visibleWord, regions:marks.regions, number:number)
         marks.night = night
         marks.selection = selection
-        marks.showSelection = highlight
-        marks.showWord = highlightWord
+        marks.showVerse = highlight
+        // Page cachée, le dernier mot récité prend la place du mot suivi.
+        marks.word = draft != nil ? nil : highlightWord ? selection : recited
         marks.setNeedsDisplay()
         failedSheet = nil
         if changed || maskChanged { rebuildAccessibility() }
@@ -873,6 +775,8 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         if marks.draft != nil {
             if let p = word(at:gesture) { selectWord?(p) }
+        } else if picking, let p = word(at:gesture), p != marks.selection {
+            selectWord?(p)
         } else { toggleDisplay?() }
     }
 
@@ -924,7 +828,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         let next = UIView(frame: bounds)
         next.isUserInteractionEnabled = false
         next.accessibilityElementsHidden = true
-        next.backgroundColor = paper.night ? UIColor(rgb: 0x1F1020) : .white
+        next.backgroundColor = paper.night ? .black : .white
         let window = Mushaf.window(page: number)
         let ratio = Mushaf.fit(page: number, available: bounds.size)
         let crop = UIView(frame: CGRect(x: (bounds.width - window.width * ratio) / 2,

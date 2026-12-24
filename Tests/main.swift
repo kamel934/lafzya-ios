@@ -43,9 +43,9 @@ precondition(corpus.chapters[0].matches("fatiha") && corpus.chapters[1].matches(
 var verses = 0, words = 0, supplements = 0, spans = 0
 var rules = Set<Rule>()
 let atlas = corpus.mushaf
-// Écrans portrait, hauteur du lecteur après retrait des zones système et des deux barres.
-let screens: [(CGFloat, CGFloat, CGFloat)] = [(375,667,20), (375,812,78), (393,852,93),
-                                            (402,874,96), (430,932,93), (440,956,96)]
+// Écrans portrait, avec les zones réservées par iOS en haut et en bas.
+let screens: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(375,667,20,0), (375,812,44,34), (393,852,59,34),
+                                                      (402,874,62,34), (430,932,59,34), (440,956,62,34)]
 var ordered: [Position] = []
 for chapter in corpus.chapters {
     let book = try corpus.read(chapter.id)
@@ -86,23 +86,28 @@ for (i, regions) in atlas.pages.enumerated() {
     precondition(reader.page == page && reader.position == regions[0].position)
     let content = try reader.pageWords()
     precondition(content.count == regions.count)
-    for dockHeight: CGFloat in [56, 144] {
-        let crop = Mushaf.window(page: page)
-        precondition(CGRect(origin: .zero, size: Mushaf.size).contains(crop))
-        for (width, height, insets) in screens {
-            let available = CGSize(width: width, height: height - insets - (48 + dockHeight))
-            let scale = Mushaf.fit(page: page, available: available)
-            precondition(crop.width * scale <= available.width + 0.001)
-            precondition(crop.height * scale <= available.height + 0.001)
-            let old = min(width / 450, (height - insets - 257) / 740)
-            precondition(scale > old * (dockHeight == 56 ? 1.2 : 1.04))
-            for area in regions {
-                let frame = area.rect(page: page)
-                precondition(crop.contains(frame) && frame.maxY + 3.4 <= crop.maxY)
-                let center = CGPoint(x: (frame.midX - crop.minX) * scale, y: (frame.midY - crop.minY) * scale)
-                let source = CGPoint(x: center.x / scale + crop.minX, y: center.y / scale + crop.minY)
-                precondition(frame.contains(source))
-            }
+    let crop = Mushaf.window(page: page)
+    precondition(CGRect(origin: .zero, size: Mushaf.size).contains(crop))
+    for (width, height, top, bottom) in screens {
+        // Une seule place par écran. Ni le micro ni la traduction n’entrent dans ce calcul.
+        let available = ReaderLayout.page(in: CGSize(width: width, height: height), top: top, bottom: bottom)
+        precondition(available.height + top + ReaderLayout.margin(bottom: bottom) + ReaderLayout.dock == height)
+        let scale = Mushaf.fit(page: page, available: available)
+        precondition(crop.width * scale <= available.width + 0.001)
+        precondition(crop.height * scale <= available.height + 0.001)
+        let old = min(width / 450, (height - top - bottom - 257) / 740)
+        precondition(scale > old * 1.2)
+        // Jamais plus petite qu’avec l’ancienne barre du haut, avec ou sans la traduction.
+        for dock: CGFloat in [56, 144] {
+            let before = height - top - ReaderLayout.margin(bottom: bottom) - 48 - dock
+            precondition(scale >= Mushaf.fit(page: page, available: CGSize(width: width, height: before)))
+        }
+        for area in regions {
+            let frame = area.rect(page: page)
+            precondition(crop.contains(frame) && frame.maxY + 3.4 <= crop.maxY)
+            let center = CGPoint(x: (frame.midX - crop.minX) * scale, y: (frame.midY - crop.minY) * scale)
+            let source = CGPoint(x: center.x / scale + crop.minX, y: center.y / scale + crop.minY)
+            precondition(frame.contains(source))
         }
     }
     for area in regions {
@@ -867,6 +872,15 @@ do {
     precondition(sections.first(where: { $0.covers(71,11) })?.page == 2023)
     precondition(sections.first(where: { $0.covers(111,3) })?.page == 2136)
     var words = 0
+    // Mots placés à côté de leur traduction avant l’alignement par racines.
+    var known = ["5:70:5":"d’Israël", "5:70:8":"des Messagers", "6:46:7":"et votre vue", "12:12:1":"Envoie-le",
+                 "12:12:8":"veillerons", "17:94:8":"le guide", "17:94:12":"envoie-t-Il", "25:69:1":"sera doublé",
+                 "29:41:1":"ressemblent", "36:74:6":"l’espoir", "45:22:6":"soit rétribuée", "47:7:7":"Il vous fera triompher",
+                 "86:4:6":"un gardien",
+                 // Mots confirmés par la glose, que l’alignement par racines ne doit pas raccourcir ni déplacer.
+                 "2:1:1":"Alif, Lām, Mîm", "2:115:2":"l’Est", "2:282:59":"deux hommes", "2:282:61":"et deux femmes",
+                 "4:139:13":"Allah", "8:63:11":"tu n’aurais pu unir", "15:73:3":"au lever du soleil",
+                 "30:38:4":"son dû", "50:17:8":"assis"]
     for chapter in corpus.chapters {
         let reading = try corpus.read(chapter.id)
         let pages = sections.filter { $0.chapter == chapter.id }
@@ -901,10 +915,11 @@ do {
                 if p.id == "1:6:2" { precondition(phrase == "chemin") }
                 if p.id == "1:6:3" { precondition(phrase == "droit") }
                 if p.verse == 0 && p.index == 0 { precondition(phrase == "Au nom") }
+                if let expected = known.removeValue(forKey:p.id) { precondition(phrase == expected, "\(p.id) \(phrase)") }
             }
         }
     }
-    precondition(words == 77432)
+    precondition(words == 77432 && known.isEmpty)
 }
 print("OK — index As-Sa’di français, extraction et 77 432 plages du texte français.")
 
@@ -1118,11 +1133,23 @@ do {
     }
     precondition(restored.focusedWord(following:true) == restored.position)
     precondition(restored.showsTranslation(manual:true,playback:false,microphone:.off))
-    precondition(restored.showsTranslation(manual:false,playback:true,microphone:.off))
+    // « Fr » reste le seul interrupteur, y compris pendant l’écoute.
+    precondition(!restored.showsTranslation(manual:false,playback:true,microphone:.off))
     db.set("NO", forKey:"reader.translateWhileReciting")
     let launched = try Reader(corpus:corpus,defaults:db)
     precondition(!launched.showsTranslation(manual:false,playback:false,microphone:.following))
     restored.translateWhileReciting = true
+    precondition(restored.showsTranslation(manual:false,playback:true,microphone:.off))
+    // Une recherche en cours de récitation ne retire pas la phrase déjà affichée.
+    restored.study.begin(at:restored.position)
+    let spoken = Position(chapter:restored.position.chapter,verse:1,index:0)
+    restored.study.follow(spoken,spanStart:nil,in:restored.reading)
+    precondition(restored.study.spoken == [spoken])
+    for phase in [ListeningState.searching,.ambiguous,.stopping] {
+        precondition(restored.showsTranslation(manual:false,playback:false,microphone:phase))
+    }
+    restored.study.finishSession()
+    precondition(!restored.showsTranslation(manual:false,playback:false,microphone:.searching))
     restored.toggleMask()
     precondition(!restored.showsTranslation(manual:false,playback:false,microphone:.following))
     restored.toggleMask()
@@ -1260,13 +1287,58 @@ do {
 }
 
 do {
-    precondition(PrecisionBand(nil) == .standard)
-    precondition(PrecisionBand(99) == .standard && PrecisionBand(98) == .standard)
-    precondition(PrecisionBand(97.9) == .orange && PrecisionBand(95) == .orange)
-    precondition(PrecisionBand(90) == .orange && PrecisionBand(89.9) == .red)
-    precondition(PrecisionBand(85) == .red && PrecisionBand(0) == .red)
-    precondition(PrecisionBand(89.96) == .orange && PrecisionBand(97.96) == .standard)
-    print("OK — couleurs de précision et seuils après arrondi")
+    // Valeurs relevées sur la maquette validée, de jour puis de nuit.
+    let expected: [(Double,Int,Int)] = [
+        (100,0x5EDB81,0x4FBF6E),
+        (99.9,0x6BDC7D,0x5BBF6A),
+        (99.6,0x8DDE70,0x79C15E),
+        (99.2,0xB2E15A,0x99C24A),
+        (99,0xC5DF52,0xAAC043),
+        (98.8,0xD7DD49,0xBABE3A),
+        (98.4,0xF7D731,0xD7BA23),
+        (98,0xFBC833,0xDCAE26),
+        (97.6,0xFFB935,0xE0A129),
+        (97.2,0xFFA53E,0xE38E2D),
+        (96.8,0xFF9044,0xE47B30),
+        (96.4,0xFB784F,0xE5653E),
+        (96.2,0xF96B53,0xE55943),
+        (96,0xF75D57,0xE54C48)
+    ]
+    for (percent,day,night) in expected {
+        precondition(RateTint(percent:percent,night:false)?.fill == day)
+        precondition(RateTint(percent:percent,night:true)?.fill == night)
+    }
+    // Rouge plein dès 96 %, et rien à colorer tant que rien n’a été évalué.
+    for low in [95.9,90,50,0,-4] {
+        precondition(RateTint(percent:low,night:false)?.fill == 0xF75D57 && RateTint(percent:low,night:true)?.fill == 0xE54C48)
+    }
+    precondition(RateTint(percent:120,night:false)?.fill == 0x5EDB81)
+    precondition(RateTint(percent:nil,night:false) == nil && RateTint(percent:.nan,night:true) == nil)
+    precondition(RateTint(percent:.infinity,night:false) == nil)
+    // La teinte descend sans palier. Le chiffre reste lisible sur chacune (contraste de 4,5 au moins).
+    func light(_ rgb:Int) -> Double {
+        let parts = [16,8,0].map { shift -> Double in
+            let c = Double((rgb >> shift) & 255)/255
+            return c <= 0.03928 ? c/12.92 : pow((c+0.055)/1.055,2.4)
+        }
+        return 0.2126*parts[0] + 0.7152*parts[1] + 0.0722*parts[2]
+    }
+    for night in [false,true] {
+        var last: RateTint?
+        for step in (960...1000).reversed() {
+            let tint = RateTint(percent:Double(step)/10,night:night)!
+            precondition((light(tint.fill)+0.05)/(light(tint.text)+0.05) >= 4.5)
+            if let last {
+                precondition(last != tint)
+                for shift in [16,8,0] { precondition(abs((last.fill >> shift & 255)-(tint.fill >> shift & 255)) <= 24) }
+            }
+            last = tint
+        }
+    }
+    // Quelques erreurs sur une page de 125 mots donnent la couleur annoncée.
+    let page = [0,1,2,3,4,5].map { RateTint(percent:Study.SessionMetrics(errorsPerPage:Double($0),correct:125-$0,evaluated:125).precisionPercent,night:false)!.fill }
+    precondition(page == [0x5EDB81,0xB2E15A,0xF7D731,0xFFB935,0xFF9044,0xF75D57])
+    print("OK — couleur du taux, du vert à 100 % au rouge dès 96 %, jour, nuit et lisibilité")
 }
 
 do {
@@ -1603,3 +1675,270 @@ do {
     study.finishSession()
 }
 print("OK — dernier mot au micro, indices, retour en arrière, changement de mode, exercice et arrêt.")
+
+// La barre du lecteur : un message à la fois, et jamais la traduction sur une page cachée.
+do {
+    let phases: [ListeningState] = [.off,.preparing,.searching,.ambiguous,.following,.stopping]
+    var seen = Set<String>()
+    for phase in phases {
+        for bits in 0..<512 {
+            func on(_ i:Int) -> Bool { bits >> i & 1 == 1 }
+            let now = ReaderLine.State(microphone:phase,interrupted:on(0),paused:on(1),flagged:on(2),undo:on(3),
+                                       note:on(4),masked:on(5),exam:on(6),recognized:on(7),translation:on(8),outcome:true)
+            var quiet = now
+            quiet.outcome = false
+            for state in [now,quiet] {
+                let line = ReaderLine(state)
+                seen.insert(String(describing:line))
+                if state.masked || state.exam { precondition(line != .translation) }
+                if state.exam { precondition(line != .hidden && line != .alert) }
+                if phase == .off { precondition(![.pause,.preparing,.searching,.ambiguous].contains(line)) }
+                else { precondition(line != .resume && line != .outcome) }
+                if state.interrupted && phase == .off { precondition(line == .resume) }
+                if state.paused && phase != .off { precondition(line == .pause) }
+                // Un signalement ou une annulation passe devant la lecture, jamais l’inverse.
+                if state.flagged && !state.exam { precondition([.resume,.pause,.alert].contains(line)) }
+                if line == .progress { precondition(!state.undo && !state.note && (!state.masked || state.exam)) }
+            }
+        }
+    }
+    precondition(seen.count == 12)
+    precondition(ReaderLine(.init()) == .progress)
+    precondition(ReaderLine(.init(microphone:.preparing)) == .preparing)
+    precondition(ReaderLine(.init(microphone:.following,recognized:true,translation:true)) == .translation)
+    precondition(ReaderLine(.init(microphone:.searching,recognized:true,translation:true)) == .translation)
+    precondition(ReaderLine(.init(microphone:.following,masked:true,recognized:true)) == .hidden)
+    precondition(ReaderLine(.init(outcome:true)) == .outcome)
+    precondition(ReadingLog.minutes(0) == "0\u{00A0}min" && ReadingLog.minutes(59) == "0\u{00A0}min")
+    precondition(ReadingLog.minutes(12*60+40) == "12\u{00A0}min" && ReadingLog.minutes(-5) == "0\u{00A0}min")
+    precondition(ReadingLog.minutes(3600+5*60) == "1\u{00A0}h\u{00A0}05" && ReadingLog.minutes(11*3600+59*60) == "11\u{00A0}h\u{00A0}59")
+    print("OK — ligne d’information, priorités et minutes du jour")
+
+    let suite = "Lafzya-Lieu-" + UUID().uuidString
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let r = try Reader(corpus:corpus,defaults:prefs)
+    func at(_ chapter:Int,_ verse:Int) -> Position { Position(chapter:chapter,verse:verse,index:0) }
+    let name = corpus.chapters[86].name, next = corpus.chapters[87].name
+    precondition(r.place(at(87,7)) == "\(name), verset 7" && r.place(at(87,7),through:at(87,7)) == "\(name), verset 7")
+    precondition(r.place(at(87,1),through:at(87,5)) == "\(name), versets 1 à 5")
+    precondition(r.place(at(87,0)) == name && r.place(at(87,0),through:at(87,1)) == "\(name), verset 1")
+    precondition(r.place(at(87,0),through:at(87,3)) == "\(name), versets 1 à 3")
+    precondition(r.place(at(87,15),through:at(88,2)) == "\(name), verset 15 à \(next), verset 2")
+    print("OK — nom du passage affiché dans la barre")
+}
+
+// Après l’arrêt, le résultat reste affiché jusqu’au prochain déplacement.
+do {
+    let suite = "Lafzya-Bilan-" + UUID().uuidString
+    let prefs = UserDefaults(suiteName:suite)!
+    defer { prefs.removePersistentDomain(forName:suite) }
+    let r = try Reader(corpus:corpus,defaults:prefs)
+    r.open(112)
+    func recite(_ verses:ClosedRange<Int>,wrong:Position? = nil) {
+        for v in verses {
+            for i in r.reading.verse(v).words.indices {
+                r.study.follow(Position(chapter:112,verse:v,index:i),spanStart:nil,in:r.reading)
+            }
+        }
+        if let wrong { r.study.check(id:"faute",state:"confirmed",at:wrong,kind:.wrong) }
+    }
+    let first = Position(chapter:112,verse:1,index:0)
+    r.study.begin(at:first)
+    precondition(r.study.outcome == nil)
+    recite(1...4,wrong:Position(chapter:112,verse:2,index:1))
+    let live = r.study.sessionMetrics(in:atlas)!
+    r.study.finishSession(in:atlas)
+    let end = r.study.outcome!
+    precondition(end.verses == 4 && end.errors == 1 && (0...2).contains(end.seconds))
+    precondition(end.precisionPercent == live.precisionPercent && end.errorsPerPage == live.errorsPerPage)
+    precondition(r.study.sessionMetrics(in:atlas) == nil)
+    precondition(end.title == "4 versets récités en \(end.clock)")
+    func written(_ verses:Int,_ seconds:Int) -> String {
+        Study.Outcome(verses:verses,errors:0,seconds:seconds,errorsPerPage:0,precisionPercent:100).title
+    }
+    precondition(written(1,9) == "1 verset récité en 0:09" && written(10,75) == "10 versets récités en 1:15")
+    precondition(written(0,0) == "0 verset récité en 0:00" && written(286,3723) == "286 versets récités en 1:02:03")
+    // Un déplacement, un masquage ou une nouvelle séance l’efface.
+    r.choose(first)
+    precondition(r.study.outcome == nil)
+    for gesture in [{ r.toggleMask(); r.toggleMask() },{ r.study.begin(at:first); r.study.finishSession() },{ r.goToPage(50); r.open(112) }] {
+        r.study.begin(at:first)
+        recite(1...1)
+        r.study.finishSession(in:atlas)
+        precondition(r.study.outcome?.verses == 1 && r.study.outcome?.precisionPercent == 100)
+        gesture()
+        precondition(r.study.outcome == nil)
+    }
+    // Rien à montrer sans mot reconnu, en test, en séance temporaire ou en bilan différé.
+    r.study.begin(at:first)
+    r.study.finishSession(in:atlas)
+    precondition(r.study.outcome == nil)
+    r.study.begin(at:first,temporary:true)
+    recite(1...2)
+    r.study.finishSession(in:atlas)
+    precondition(r.study.outcome == nil)
+    r.study.begin(at:first,exam:true)
+    recite(1...2)
+    r.study.finishSession(in:atlas)
+    precondition(r.study.outcome == nil)
+    r.study.mask(false,at:first)
+    r.study.feedback = .silent
+    r.study.begin(at:first)
+    recite(1...2)
+    r.study.finishSession(in:atlas)
+    precondition(r.study.outcome == nil)
+    print("OK — résultat affiché après l’arrêt, puis effacé au déplacement")
+}
+
+do {
+    // La fiche du mot : son mot de base, sa racine, sa famille et ses passages.
+    let dir = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
+    let roots = Roots(directory:dir)!
+    precondition(Roots(directory:URL(fileURLWithPath:"Tests",isDirectory:true)) == nil)
+    let keeper = Position(chapter:86,verse:4,index:5)
+    let entry = roots.entry(at:keeper)!, root = entry.root!
+    precondition(entry.lemma.kind == .noun && entry.lemma.uses == 15 && entry.lemma.form.text == "حَافِظ")
+    precondition(root.letters == "ح ف ظ" && root.words == 8)
+    let family = roots.family(of:root)
+    precondition(family.count == 8 && family.first == entry.lemma && family.allSatisfy { !$0.meaning.isEmpty })
+    precondition(family.map(\.uses) == family.map(\.uses).sorted(by:>) && family.reduce(0) { $0 + $1.uses } == 44)
+    let uses = roots.uses(of:entry.lemma)
+    precondition(uses.count == 15 && uses.contains { $0.position == keeper })
+    precondition(uses.map(\.id) == uses.map(\.id).sorted())
+    for use in uses {
+        let passage = roots.passage(use,in:corpus)!
+        precondition(passage.french.utf16.count <= 72 && !passage.form.root.isEmpty)
+        precondition(roots.entry(at:use.position)?.lemma == entry.lemma)
+    }
+    // Les trois lettres de la racine, sans l’alif du participe ni la terminaison.
+    let form = Roots.Form(try corpus.read(86).verse(4).words[5].arabic,mask:entry.mask)
+    let colored = form.root.map { (form.text as NSString).substring(with:$0) }.joined()
+    precondition(colored.unicodeScalars.filter { (0x0621...0x064A).contains($0.value) }.map(String.init) == ["ح","ف","ظ"])
+    // La basmala d’ouverture reprend le premier verset. Un nom propre n’a pas de racine.
+    let opening = Position(chapter:2,verse:0,index:1)
+    precondition(opening.numbered == Position(chapter:1,verse:1,index:1) && keeper.numbered == keeper)
+    precondition(roots.entry(at:opening) == roots.entry(at:opening.numbered))
+    precondition(roots.entry(at:opening)?.root == nil && roots.entry(at:opening)?.lemma.uses == 2699)
+    precondition(roots.entry(at:Position(chapter:86,verse:4,index:99)) == nil)
+    // Tout le Coran : chaque mot a sa fiche, et chaque lettre colorée appartient au mot affiché.
+    var totals = [Int:Int](), expected = [Int:Int](), known = Set<Int>(), silent = 0
+    for chapter in corpus.chapters {
+        let book = try corpus.read(chapter.id)
+        for verse in book.verses where verse.id > 0 {
+            for (i,word) in verse.words.enumerated() {
+                let item = roots.entry(at:Position(chapter:chapter.id,verse:verse.id,index:i))!
+                let shown = Roots.Form(word.arabic,mask:item.mask)
+                precondition(!shown.text.isEmpty && shown.text == shown.text.trimmingCharacters(in:.whitespaces))
+                precondition(item.lemma.kind != nil && shown.root.allSatisfy { NSMaxRange($0) <= shown.text.utf16.count })
+                precondition((item.root == nil) == shown.root.isEmpty)
+                precondition((item.root?.words ?? 1) == 1 || !item.lemma.meaning.isEmpty)
+                totals[item.lemma.id,default:0] += 1
+                expected[item.lemma.id] = item.lemma.uses
+                if let root = item.root { known.insert(root.id) }
+                let blank = word.heading == "Non traduit ici"
+                precondition(blank != reader.learning.hasTranslation(Position(chapter:chapter.id,verse:verse.id,index:i)))
+                if blank { silent += 1 }
+            }
+        }
+    }
+    precondition(totals == expected && totals.count == 4632 && known.count == 1638 && silent == 129)
+    print("OK — fiche du mot, 1 638 racines, 4 632 mots de base et 77 432 emplois.")
+
+    // Les signes de la page disparaissent du mot. Le petit sīn qui se lit reste.
+    precondition(Roots.Form("۞ ٱللَّهُ ").text == "ٱللَّهُ" && Roots.Form("بَعۡضٖۘ").text == "بَعۡضٖ")
+    let sin = try corpus.read(2).verse(245).words.first { $0.arabic.unicodeScalars.contains("\u{06DC}") }!
+    precondition(Roots.Form(sin.arabic).text.unicodeScalars.contains("\u{06DC}"))
+    // Le masque garde ses lettres quand un signe retiré les précède.
+    let shifted = Roots.Form("۞ حَق",mask:0b11100)
+    precondition(shifted.text == "حَق" && shifted.root == [NSRange(location:0,length:3)])
+
+    // Le sens en titre, et le bout de verset autour du mot.
+    func title(_ french:String) -> String { Word(arabic:"",french:french,spans:[],supplement:false).heading }
+    precondition(title("un gardien.") == "Un gardien" && title("« Seigneur") == "Seigneur" && title("Eux?") == "Eux")
+    precondition(title("« Certes »,") == "« Certes »" && title("[]") == "Non traduit ici" && title("état,") == "État")
+    precondition(title("[] leur lumière") == "Leur lumière" && title("Et en Mon Messager !”-") == "Et en Mon Messager")
+    precondition(title("(disant) : « Ne pas") == "(disant) : Ne pas" && title("Peu -") == "Peu" && title("non-") == "Non-")
+    let verse = "Il n'est pas d'âme qui n'ait sur elle un gardien."
+    precondition(Roots.excerpt(verse,around:NSRange(location:41,length:7)) == "Il n’est pas d’âme qui n’ait sur elle un gardien.")
+    let long = "Un premier membre de phrase assez long, puis un gardien veille ici, et la suite continue encore bien plus loin que la ligne."
+    let place = (long as NSString).range(of:"gardien")
+    let cut = Roots.excerpt(long,around:place)
+    precondition(cut.hasPrefix("… ") && cut.hasSuffix(" …") && cut.contains("gardien") && cut.utf16.count <= 70)
+    precondition(!Roots.excerpt(long,around:nil).hasPrefix("…") && Roots.excerpt(long,around:nil).hasSuffix(" …"))
+    precondition(Roots.excerpt("Vois-tu ?",around:nil) == "Vois-tu\u{00A0}?" && Roots.excerpt("",around:nil).isEmpty)
+    let quote = "Nous leur avons dit : “Entrez par cette porte et prosternez-vous.” - Ils  répondirent alors qu’ils ne voulaient pas entrer."
+    let answer = Roots.excerpt(quote,around:(quote as NSString).range(of:"répondirent"),limit:44)
+    precondition(answer.hasPrefix("… Ils répondirent") && answer.hasSuffix(" …"))
+    print("OK — mots sans signes de page, titres et extraits de versets.")
+}
+
+do {
+    // « À apprendre », depuis la fiche d’un mot.
+    let name = "Lafzya-Choix-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName:name)!
+    defer { defaults.removePersistentDomain(forName:name) }
+    let dir = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
+    let w = Learning(defaults:defaults,directory:dir)
+    let keeper = Position(chapter:86,verse:4,index:5), particle = Position.occurrence(2181003)
+    let deck = corpus.mushaf.pages[0...9].flatMap { $0.map(\.position) }.filter { $0.verse > 0 }
+    precondition(w.chosen.isEmpty && !w.isStudied(keeper) && !w.available(particle))
+    w.setStudied(false,for:keeper)
+    precondition(w.chosen.isEmpty)
+    // Une particule choisie est proposée même si sa catégorie n’est pas cochée.
+    w.setStudied(true,for:particle)
+    w.setStudied(true,for:keeper)
+    w.setStudied(true,for:keeper)
+    precondition(w.chosen == [particle,keeper] && w.isStudied(particle) && w.available(particle))
+    precondition(Array(w.balanced(deck + [keeper,particle],freshOnly:true).prefix(2)) == [particle,keeper])
+    precondition(w.balanced(deck + [keeper,particle],freshOnly:true).count == w.allowance)
+    precondition(Array(w.dailyDeck(deck,fallback:[]).prefix(2)) == [particle,keeper])
+    w.limit = 1
+    precondition(w.balanced(deck + [keeper,particle],freshOnly:true) == [particle])
+    w.limit = 5
+    let copy = Learning(defaults:defaults,directory:dir)
+    precondition(copy.chosen == [particle,keeper])
+    // Sans réponse, le mot retiré redevient ordinaire.
+    copy.setStudied(false,for:particle)
+    precondition(copy.chosen == [keeper] && !copy.available(particle))
+    copy.beginDeck([keeper])
+    precondition(copy.session == [keeper])
+    copy.grade(keeper,.again,now:Date().addingTimeInterval(-600))
+    let date = copy.nextDate(keeper)
+    precondition(copy.due == [keeper] && copy.isStudied(keeper))
+    // Déjà étudié, il n’est plus proposé et garde ses réponses jusqu’à son retour.
+    copy.setStudied(false,for:keeper)
+    precondition(!copy.isStudied(keeper) && !copy.available(keeper) && copy.due.isEmpty && copy.session.isEmpty)
+    precondition(!Learning(defaults:defaults,directory:dir).available(keeper))
+    copy.setStudied(true,for:keeper)
+    precondition(copy.due == [keeper] && copy.nextDate(keeper) == date && copy.chosen == [keeper])
+    // Un mot acquis que l’on veut revoir quitte les acquis.
+    copy.setAcquired(true,for:keeper)
+    precondition(!copy.isStudied(keeper) && copy.chosen.isEmpty)
+    copy.setStudied(true,for:keeper)
+    precondition(!copy.isAcquired(keeper) && copy.isStudied(keeper) && copy.chosen == [keeper])
+    // Quatre mots n’ont pas de traduction : rien à apprendre.
+    let blank = Position.occurrence(2027004)
+    copy.setStudied(true,for:blank)
+    precondition(!copy.hasTranslation(blank) && !copy.isStudied(blank))
+
+    // De mot en mot, la fiche reste ouverte. Le verset voisin commence par son premier mot.
+    let r = try Reader(corpus:corpus,defaults:defaults)
+    precondition(r.roots?.entry(at:keeper) != nil)
+    r.open(86,at:keeper,focusWord:true)
+    r.step(1,focusWord:true)
+    precondition(r.focusedWord(following:false) == Position(chapter:86,verse:5,index:0))
+    r.step(-1,focusWord:true)
+    precondition(r.focusedWord(following:false) == keeper)
+    r.stepTranslation(1,focusWord:true)
+    precondition(r.focusedWord(following:false) == Position(chapter:86,verse:5,index:0))
+    r.open(86,fromEnd:true,focusWord:true)
+    r.step(1,focusWord:true)
+    precondition(r.focusedWord(following:false) == Position(chapter:87,verse:0,index:0))
+    precondition(r.roots?.entry(at:r.position)?.root?.letters == "س م و")
+    r.step(-1,focusWord:true)
+    precondition(r.focusedWord(following:false)?.chapter == 86 && r.position == r.reading.last)
+    r.step(-1)
+    precondition(r.focusedWord(following:false) == nil)
+    print("OK — mots choisis, retirés, repris, et passage d’un mot à l’autre.")
+}

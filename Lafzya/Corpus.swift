@@ -93,6 +93,8 @@ struct Position: Hashable, Codable, Identifiable {
     let verse: Int
     let index: Int
     var id: String { "\(chapter):\(verse):\(index + 1)" }
+    // La basmala qui ouvre une sourate n’est pas numérotée. Ses mots sont ceux du premier verset du Coran.
+    var numbered: Position { verse == 0 ? Position(chapter: 1, verse: 1, index: index) : self }
     static let start = Position(chapter: 1, verse: 1, index: 0)
 }
 
@@ -170,12 +172,21 @@ struct Corpus {
     // Les plages suivent le texte français de chaque verset, en unités UTF-16
     // comme TextKit. Les basmalas liminaires reprennent le texte de 1:1.
     func frenchRange(at p: Position, in verse: Verse) -> NSRange? {
-        let key = p.verse == 0 ? "1:1" : "\(p.chapter):\(p.verse)"
         guard p.verse == verse.id, verse.words.indices.contains(p.index),
-              let entries = frenchRanges[key], entries.count == verse.words.count * 2 else { return nil }
+              frenchEntries(p)?.count == verse.words.count * 2 else { return nil }
+        return frenchRange(at: p, in: verse.meaning)
+    }
+
+    // Un passage lu dans l’index de recherche ne donne que son texte, sans décoder toute la sourate.
+    func frenchRange(at p: Position, in meaning: String) -> NSRange? {
+        guard let entries = frenchEntries(p), entries.indices.contains(p.index * 2 + 1) else { return nil }
         let start = entries[p.index * 2], length = entries[p.index * 2 + 1]
-        guard start >= 0, length > 0, length <= verse.meaning.utf16.count - start else { return nil }
+        guard start >= 0, length > 0, length <= meaning.utf16.count - start else { return nil }
         return NSRange(location:start, length:length)
+    }
+
+    private func frenchEntries(_ p: Position) -> [Int]? {
+        frenchRanges[p.verse == 0 ? "1:1" : "\(p.chapter):\(p.verse)"]
     }
 
     init(directory: URL) throws {
@@ -315,5 +326,20 @@ struct Mushaf {
             }
         }
         return closest
+    }
+}
+
+// La place de la page ne dépend que de l’écran. La barre garde la même hauteur au repos,
+// au micro, à l’écoute et avec la traduction, donc le Moushaf ne bouge jamais.
+enum ReaderLayout {
+    static let line: CGFloat = 50
+    static let row: CGFloat = 50
+    static let dock = line + row
+
+    // La barre d’accueil d’iOS recouvre déjà une partie de la marge basse.
+    static func margin(bottom: CGFloat) -> CGFloat { bottom > 0 ? max(20, bottom - 12) : 4 }
+
+    static func page(in screen: CGSize, top: CGFloat, bottom: CGFloat) -> CGSize {
+        CGSize(width: screen.width, height: max(0, screen.height - top - margin(bottom: bottom) - dock))
     }
 }

@@ -1,8 +1,8 @@
 # Lafzya pour iPhone
 
-Lafzya est un lecteur du Coran en SwiftUI. Les pages des éditions de Médine 1441H, 1421H et 1405H conservent leurs lignes. Un appui long affiche le verset en français et met en évidence le sens du mot sélectionné.
+Lafzya est un lecteur du Coran en SwiftUI. Les pages des éditions de Médine 1441H, 1421H et 1405H conservent leurs lignes. Un appui long affiche le verset en français et met en évidence le sens du mot sélectionné. Toucher ce mot dans la phrase ouvre sa fiche : son sens dans le verset, sa nature, sa racine et les autres passages où il apparaît.
 
-Le bouton en bas à droite lance le dernier mode utilisé. Maintenir le bouton permet de choisir entre écouter un récitateur, réciter au micro et tester sa mémorisation. Le menu en haut à gauche ouvre l’accueil, le programme et le vocabulaire.
+Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le micro lance la récitation. Le maintenir permet de choisir entre écouter un récitateur, réciter et tester sa mémorisation. **Options** regroupe notamment l’accueil, le tafsir, le programme, le vocabulaire et les réglages.
 
 ## Compiler sur Mac
 

@@ -21,18 +21,35 @@ struct Palette {
     static let apricot = Color(uiColor: UIColor(rgb: 0xFFBD70))
     static let guava = Color(uiColor: UIColor(rgb: 0xFF5764))
 
-    func precisionColor(_ percent: Double?) -> Color {
-        switch PrecisionBand(percent) {
-        case .standard: return accent
-        case .orange: return Color(uiColor: UIColor(rgb: night ? 0xFF984A : 0xA94B00))
-        case .red: return Color(uiColor: UIColor(rgb: night ? 0xFF777D : 0xBD2135))
-        }
-    }
-
     static var sunrise: LinearGradient {
         LinearGradient(colors: [apricot, Color(uiColor: UIColor(rgb: 0xFF804E)), guava],
                        startPoint: .topTrailing, endPoint: .bottomLeading)
     }
+}
+
+// Le lecteur : page et barre blanches le jour, noires la nuit. L’orange reste sur le micro
+// et sur les commandes allumées, jamais sur la page.
+struct BarInk {
+    let night: Bool
+    private func pick(_ day: Int, _ dark: Int) -> Color { Color(uiColor: UIColor(rgb: night ? dark : day)) }
+
+    var page: Color { pick(0xFFFFFF, 0x000000) }
+    var sheet: Color { pick(0xFFFFFF, 0x1A1518) }
+    var text: Color { pick(0x2A1426, 0xFFF5EA) }
+    var soft: Color { pick(0x705D6B, 0xB8A9B1) }
+    var rule: Color { pick(0xECE6EA, 0x352D32) }
+    var key: Color { pick(0xF6F2F4, 0x2A2327) }
+    var lit: Color { pick(0xFFE2D1, 0x4F2B19) }
+    var litText: Color { pick(0x8F3A00, 0xFFCBA6) }
+    var gauge: Color { pick(0xF0692E, 0xFF9A66) }
+    // Les lettres de la racine, dans la fiche d’un mot et jamais sur la page.
+    var root: UIColor { UIColor(rgb: night ? 0xFF9A5C : 0xD4511B) }
+    var wave: Color { pick(0xFF7A45, 0xFF9A5C) }
+    var alert: Color { pick(0xD9263C, 0xFF6A5E) }
+}
+
+extension Palette {
+    var bar: BarInk { BarInk(night: night) }
 }
 
 enum Typeface {
@@ -51,33 +68,36 @@ extension Highlight {
 // Un seul run de police par mot pour préserver les ligatures et les signes combinés.
 // Les couleurs sont appliquées avec des plages UTF-16, sans découper la chaîne arabe.
 struct ArabicLabel: UIViewRepresentable {
-    let word: Word
+    let form: Roots.Form
     let size: CGFloat
-    let palette: Palette
-    let tajwid: Bool
+    let margin: CGFloat
+    let color: UIColor
+    let root: UIColor?
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.textAlignment = .center
         label.semanticContentAttribute = .forceRightToLeft
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.55
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.accessibilityLanguage = "ar"
         return label
     }
 
     func updateUIView(_ label: UILabel, context: Context) {
-        let text = NSMutableAttributedString(string: word.arabic, attributes: [
-            .font: Typeface.font(size), .foregroundColor: palette.ink
+        // L’alignement va dans le texte : le poser sur l’étiquette serait effacé par lui.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.baseWritingDirection = .rightToLeft
+        let text = NSMutableAttributedString(string: form.text, attributes: [
+            .font: Typeface.font(size), .foregroundColor: color, .paragraphStyle: paragraph
         ])
-        if tajwid {
-            for span in word.spans where span.start >= 0 && span.end <= text.length && span.end > span.start {
-                text.addAttribute(.foregroundColor, value: span.rule.highlight.color(night: palette.night),
-                                  range: NSRange(location: span.start, length: span.end - span.start))
-            }
+        if let root {
+            for range in form.root { text.addAttribute(.foregroundColor, value: root, range: range) }
         }
         label.attributedText = text
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
+        let line = label.intrinsicContentSize
+        return CGSize(width: line.width + margin * 2, height: line.height + margin * 2)
     }
 }
 

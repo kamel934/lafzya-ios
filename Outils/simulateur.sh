@@ -107,6 +107,18 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture Traduction -reader.translateWhileReciting NO -PageTest
     capture Long -PageTest -Suivi -Long
     capture Nuit -PageTest -Suivi -Nuit
+    capture Options -PageTest -Fixe -Options
+    capture OptionsNuit -PageTest -Fixe -Options -Nuit
+    capture Modes -PageTest -Modes
+    capture PageFrancais -PageTest -Francais
+    capture Fiche -PageTest -Fiche
+    capture FicheRacine -PageTest -Fiche -Racine
+    capture FichePassages -PageTest -Fiche -Passages
+    capture FicheNuit -PageTest -Fiche -Nuit
+    capture Ecoute -PageTest -Fixe -Ecoute
+    capture Surligner -PageTest -Surligner -Selection
+    # En dernier : cette séance est enregistrée dans le simulateur.
+    capture Fin -PageTest -Suivi -Fin
     exit 0
 fi
 capture Suivi -PageTest -Suivi
@@ -118,6 +130,9 @@ capture Jours -PageTest -Programme -Question4
 capture Programme -PageTest -Programme -Exemple
 capture Ecoute -PageTest -Fixe -Ecoute
 capture Test -PageTest -Quiz
+capture Fiche -PageTest -Fiche
+capture FicheRacine -PageTest -Fiche -Racine
+capture FichePassages -PageTest -Fiche -Passages
 capture Menu -PageTest -Accueil
 capture Recto -PageTest -Cartes -Recto
 capture Reponse -PageTest -Cartes -Carte

@@ -7,12 +7,12 @@ struct ExtrasSettings: View {
     @State private var result: String?
     var body: some View {
         Section {
-            Toggle("Traduction pendant la récitation", isOn:$translateWhileReciting)
+            Toggle("Traduction en récitant et à l’écoute", isOn:$translateWhileReciting)
             Picker("Sens des mots", selection: $learning.mode) {
                 ForEach(MeaningMode.allCases, id:\.self) { Text($0.rawValue).tag($0) }
             }
         } header: { Text("Traduction") } footer: {
-            Text("La traduction reste accessible par appui long et pendant l’écoute. « Mots à apprendre » masque les expressions déjà maîtrisées. Touchez le bandeau pour afficher le verset complet.")
+            Text("Le bouton « Fr » de la barre change le même réglage. « Mots à apprendre » masque les expressions déjà maîtrisées : touchez la phrase pour la voir en entier.")
         }
         Section {
             Toggle("Garder les extraits d’erreurs", isOn: $learning.keepAudio)
@@ -243,6 +243,7 @@ struct WordCardsHome: View {
                     Color.clear.frame(width:44,height:1)
                 }.padding(.leading,12).frame(minHeight:33)
                 Divider()
+                if !words.chosen.isEmpty { pack("Choisis par vous",positions:words.chosen,now:now) }
                 if !program.isEmpty { pack("Programme",positions:program,now:now) }
                 if !known.isEmpty { pack("Mes acquis",positions:known,now:now) }
                 if !words.due.isEmpty { pack("À revoir",positions:words.due,now:now) }
@@ -410,7 +411,7 @@ struct WordCardsHome: View {
             ScrollView {
                 VStack(spacing:16) {
                     HStack {
-                        Text("\(book.chapter.name) · \(position.verse)")
+                        Text("\(book.chapter.name) · \(position.verse)" + (words.isChosen(position) ? " · choisi par vous" : ""))
                         Spacer()
                         Text(words.frequency(position) == 1 ? "1 occurrence" : "\(words.frequency(position)) occurrences")
                     }.font(.caption).foregroundStyle(palette.muted)

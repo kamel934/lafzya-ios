@@ -72,11 +72,11 @@ struct Welcome: View {
                             .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                     }
                     if step == 1 {
-                        tip("hand.tap", "Maintiens un mot pour lire le verset en français et ouvrir le tafsir.")
-                        tip("mic.fill", "Maintiens le bouton en bas à droite pour écouter, réciter ou passer un test.")
+                        tip("hand.tap", "Maintiens un mot pour lire son sens dans le verset, puis touche le mot orange pour ouvrir sa fiche.")
+                        tip("mic.fill", "Touche le micro pour réciter. Maintiens-le pour écouter ou passer un test.")
                         tip("book", "Glisse la page vers la droite pour avancer. Ramène-la pour rester ici.")
-                        tip("arrow.up.left.and.arrow.down.right", "Touche la page pour passer en plein écran ou retrouver les commandes.")
-                        tip("eye.slash", "Masque le texte pour réviser. Dévoile un mot ou un verset si tu hésites.")
+                        tip("arrow.up.left.and.arrow.down.right", "Touche la page pour passer en plein écran ou retrouver la barre.")
+                        tip("eye.slash", "Touche l’œil pour cacher le texte et réviser. Dévoile un mot ou un verset si tu hésites.")
                     } else if step == 2 {
                         Text("Lafzya utilise le micro pour retrouver ton passage et surligner les mots pendant ta récitation. L’audio reste sur cet iPhone.")
                             .multilineTextAlignment(.center)

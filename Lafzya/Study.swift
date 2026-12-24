@@ -1,17 +1,55 @@
 import Foundation
 import Observation
 
-// Suivre la valeur affichée au dixième, y compris pour la moyenne des séances.
-enum PrecisionBand {
-    case standard, orange, red
+// Vert à 100 %, jaune vers 98, orange vers 97, rouge à 96 % et en dessous.
+// Sur une page de 125 mots, chaque mot manqué avance d’un cran.
+struct RateTint: Equatable {
+    let fill: Int
+    let text: Int
 
-    init(_ percent: Double?) {
-        guard let percent, percent.isFinite else { self = .standard; return }
-        switch (percent * 10).rounded() {
-        case 980...: self = .standard
-        case 900...: self = .orange
-        default: self = .red
+    private static let stops: [Double] = [100, 99.2, 98.4, 97.6, 96.8, 96]
+    private static let day = [0x5EDB81, 0xB2E15A, 0xF7D731, 0xFFB935, 0xFF9044, 0xF75D57]
+    private static let dark = [0x4FBF6E, 0x99C24A, 0xD7BA23, 0xE0A129, 0xE47B30, 0xE54C48]
+
+    init?(percent: Double?, night: Bool) {
+        guard let percent, percent.isFinite else { return nil }
+        let stops = Self.stops, colors = night ? Self.dark : Self.day
+        let value = min(100, max(96, percent))
+        let i = min(stops.count - 2, stops.lastIndex { value <= $0 } ?? 0)
+        fill = Self.blend(colors[i], colors[i+1], (stops[i] - value) / (stops[i] - stops[i+1]))
+        text = night ? 0x170812 : 0x2A1426
+    }
+
+    // Le mélange passe par OKLab. En RVB, le milieu entre le vert et le jaune serait terne.
+    private static func blend(_ a: Int, _ b: Int, _ t: Double) -> Int {
+        let p = lab(a), q = lab(b)
+        let L = p.0 + (q.0 - p.0) * t, A = p.1 + (q.1 - p.1) * t, B = p.2 + (q.2 - p.2) * t
+        let l = pow(L + 0.3963377774 * A + 0.2158037573 * B, 3)
+        let m = pow(L - 0.1055613458 * A - 0.0638541728 * B, 3)
+        let s = pow(L - 0.0894841775 * A - 1.2914855480 * B, 3)
+        let red = channel(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+        let green = channel(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+        let blue = channel(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+        return red << 16 | green << 8 | blue
+    }
+
+    private static func lab(_ rgb: Int) -> (Double, Double, Double) {
+        func linear(_ shift: Int) -> Double {
+            let c = Double((rgb >> shift) & 255) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
+        let r = linear(16), g = linear(8), b = linear(0)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+    }
+
+    private static func channel(_ x: Double) -> Int {
+        let c = min(1, max(0, x))
+        return Int((255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055)).rounded())
     }
 }
 
@@ -286,8 +324,34 @@ enum Reveal { case word, verse }
     var feedback: Feedback { didSet { defaults.set(feedback.rawValue, forKey: "study.feedback") } }
     var groupSize: Int { didSet { defaults.set(groupSize, forKey: "study.group") } }
 
+    // Le résultat reste dans la barre après l’arrêt du micro, jusqu’au prochain déplacement.
+    struct Outcome: Equatable {
+        let verses: Int
+        let errors: Int
+        let seconds: Int
+        let errorsPerPage: Double
+        let precisionPercent: Double
+
+        // Même écriture que le chronomètre affiché pendant la récitation.
+        var clock: String {
+            seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+        }
+        var title: String { "\(verses) " + (verses > 1 ? "versets récités" : "verset récité") + " en \(clock)" }
+    }
+    private(set) var outcome: Outcome?
+    func clearOutcome() { if outcome != nil { outcome = nil } }
+
+    private func recap(in atlas: Mushaf) -> Outcome? {
+        guard !temporary, let score = sessionMetrics(in: atlas) else { return nil }
+        return Outcome(verses: Set(attempt.spoken.map(\.key)).count, errors: attempt.errors.count,
+                       seconds: max(0, Int(Date().timeIntervalSince(attempt.started))),
+                       errorsPerPage: score.errorsPerPage, precisionPercent: score.precisionPercent)
+    }
+
     @discardableResult
-    func finishSession() -> Bool {
+    func finishSession(in atlas: Mushaf? = nil) -> Bool {
+        outcome = atlas.flatMap { recap(in: $0) }
         if inSession && !temporary { settleErrors() }
         let saved = inSession && !temporary && reviews.finish(attempt, known: memorized)
         inSession = false
@@ -359,6 +423,7 @@ enum Reveal { case word, verse }
     }
 
     func mask(_ enabled: Bool, at p: Position) {
+        clearOutcome()
         masked = enabled
         reset(at: p)
     }
