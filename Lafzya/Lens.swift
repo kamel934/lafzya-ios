@@ -43,7 +43,7 @@ struct VerseTranslation: View {
                 } else {
                     FrenchPassage(verse:reader.verse,current:reader.position,night:reader.night,
                                   active:focusedWord.flatMap { reader.corpus.frenchRange(at:$0,in:reader.verse) },
-                                  hidden:masked,calm:!tracking,
+                                  hidden:masked,calm:!tracking,raised:wordOpen,
                                   card:openWord == nil ? nil : wordOpen)
                         .padding(.horizontal,-PassageLayout.edge)
                         .frame(maxWidth:.infinity,alignment:.leading)
@@ -83,6 +83,8 @@ private struct FrenchPassage: UIViewRepresentable {
     let active: NSRange?
     let hidden: [NSRange]
     let calm: Bool
+    // Vrai quand la phrase est posée sur une fiche ouverte, dans le lecteur comme sur le Moushaf papier.
+    let raised: Bool
     // La fiche du mot actif, fermée ou ouverte. Absente pendant la récitation et l’écoute.
     let card: Bool?
 
@@ -112,9 +114,10 @@ private struct FrenchPassage: UIViewRepresentable {
 
     func updateUIView(_ view: PassageText, context: Context) {
         guard view.night != night || view.position != current || view.activeRange != active
-                || view.hiddenRanges != hidden || view.calm != calm || view.card != card else { return }
+                || view.hiddenRanges != hidden || view.calm != calm || view.raised != raised || view.card != card else { return }
         view.night = night
         view.calm = calm
+        view.raised = raised
         view.card = card
         view.hiddenRanges = hidden
         let paragraph = NSMutableParagraphStyle()
@@ -220,6 +223,7 @@ private final class PassageText: UITextView {
     var activeRange: NSRange?
     var follow = false
     var calm = false
+    var raised = false
     var card: Bool?
     private var lastSize: CGSize = .zero
     private var rest: RestMark?
@@ -243,7 +247,7 @@ private final class PassageText: UITextView {
         let mark = rest ?? RestMark()
         if rest == nil { rest = mark; addSubview(mark) }
         mark.isHidden = false
-        mark.paint(night:night,raised:card == true)
+        mark.paint(night:night,raised:raised)
         mark.frame = CGRect(x:bounds.maxX - PassageLayout.edge - 44,y:bounds.maxY - Self.line,width:44 + PassageLayout.edge,height:Self.line)
     }
 
