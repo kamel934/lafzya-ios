@@ -38,7 +38,7 @@ struct LiveTranslation: View {
                     LiveVerse(reader:reader,position:reader.position,quiet:voice.quiet,night:ink.night,still:reduced)
                 }
             }
-            .frame(height:LiveText.line * 5)
+            .frame(height:LiveText.line * LiveText.rows)
             .padding(.horizontal,24).padding(.bottom,14)
         }.padding(.top,6)
     }
@@ -67,12 +67,14 @@ private struct LiveVerse: UIViewRepresentable {
 final class LiveText: UITextView {
     static let size: CGFloat = 27
     static let line: CGFloat = 36
+    static let rows: CGFloat = 5
     var still = false
     private(set) var verse: Int?
     private var parts: [FrenchPart] = []
     private var active: NSRange?
     private var state: (index:Int,quiet:Bool,night:Bool)?
     private var moved = false
+    private var fitted: CGFloat = 0
     private let storage = NSTextStorage()
 
     init() {
@@ -99,6 +101,7 @@ final class LiveText: UITextView {
         self.parts = parts
         active = nil
         state = nil
+        fitted = 0
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = Self.line
         paragraph.maximumLineHeight = Self.line
@@ -131,8 +134,23 @@ final class LiveText: UITextView {
         setNeedsLayout()
     }
 
+    // Un verset à peine trop long se resserre un peu et reste entier. Les autres gardent leur taille et avancent.
+    private func fit() {
+        let width = textContainer.size.width
+        guard storage.length > 0, width > 0, width != fitted else { return }
+        fitted = width
+        let whole = NSRange(location:0,length:storage.length)
+        for size in [Self.size,26,25,24,Self.size] {
+            storage.addAttribute(.font,value:UIFont.systemFont(ofSize:size,weight:.semibold),range:whole)
+            layoutManager.ensureLayout(for:textContainer)
+            let rows = (layoutManager.usedRect(for:textContainer).height / Self.line).rounded()
+            if rows <= Self.rows || rows > Self.rows + 2 { return }
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        fit()
         guard moved, let active, bounds.width > 0, bounds.height > 0 else { return }
         moved = false
         layoutManager.ensureLayout(for:textContainer)
