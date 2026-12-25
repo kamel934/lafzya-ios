@@ -75,6 +75,7 @@ final class LiveText: UITextView {
     private var state: (index:Int,quiet:Bool,night:Bool)?
     private var moved = false
     private var fitted: CGFloat = 0
+    private var drawn = LiveText.size
     private let storage = NSTextStorage()
 
     init() {
@@ -102,14 +103,8 @@ final class LiveText: UITextView {
         active = nil
         state = nil
         fitted = 0
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = Self.line
-        paragraph.maximumLineHeight = Self.line
-        paragraph.baseWritingDirection = .leftToRight
-        paragraph.alignment = .left
-        storage.setAttributedString(NSAttributedString(string:text,attributes:[
-            .font:UIFont.systemFont(ofSize:Self.size,weight:.semibold), .paragraphStyle:paragraph
-        ]))
+        drawn = Self.size
+        storage.setAttributedString(Self.styled(text,Self.size))
         setContentOffset(.zero,animated:false)
         accessibilityLabel = text
     }
@@ -134,18 +129,43 @@ final class LiveText: UITextView {
         setNeedsLayout()
     }
 
+    private static func styled(_ text: String, _ size: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = line
+        paragraph.maximumLineHeight = line
+        paragraph.baseWritingDirection = .leftToRight
+        paragraph.alignment = .left
+        return NSAttributedString(string:text,attributes:[
+            .font:UIFont.systemFont(ofSize:size,weight:.semibold), .paragraphStyle:paragraph
+        ])
+    }
+
     // Un verset à peine trop long se resserre un peu et reste entier. Les autres gardent leur taille et avancent.
+    // Les essais se font sur un brouillon : le texte affiché n’est touché que s’il doit changer de taille.
+    private static func fitting(_ text: String, width: CGFloat) -> CGFloat {
+        let draft = NSTextStorage(), manager = NSLayoutManager()
+        let area = NSTextContainer(size:CGSize(width:width,height:CGFloat.greatestFiniteMagnitude))
+        area.lineFragmentPadding = 0
+        draft.addLayoutManager(manager)
+        manager.addTextContainer(area)
+        for candidate in [size,26,25,24] {
+            draft.setAttributedString(styled(text,candidate))
+            manager.ensureLayout(for:area)
+            let count = (manager.usedRect(for:area).height / line).rounded()
+            if count <= rows { return candidate }
+            if count > rows + 2 { break }
+        }
+        return size
+    }
+
     private func fit() {
         let width = textContainer.size.width
         guard storage.length > 0, width > 0, width != fitted else { return }
         fitted = width
-        let whole = NSRange(location:0,length:storage.length)
-        for size in [Self.size,26,25,24,Self.size] {
-            storage.addAttribute(.font,value:UIFont.systemFont(ofSize:size,weight:.semibold),range:whole)
-            layoutManager.ensureLayout(for:textContainer)
-            let rows = (layoutManager.usedRect(for:textContainer).height / Self.line).rounded()
-            if rows <= Self.rows || rows > Self.rows + 2 { return }
-        }
+        let best = Self.fitting(storage.string,width:width)
+        guard best != drawn else { return }
+        drawn = best
+        storage.addAttribute(.font,value:UIFont.systemFont(ofSize:best,weight:.semibold),range:NSRange(location:0,length:storage.length))
     }
 
     override func layoutSubviews() {
