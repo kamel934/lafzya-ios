@@ -34,6 +34,10 @@ on:
         description: Limiter les captures à la lecture et aux sourates du programme
         type: boolean
         default: false
+      liveOnly:
+        description: Limiter les captures à la traduction en direct et au Moushaf papier
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -83,6 +87,7 @@ jobs:
           CAPTURES_TRADUCTION: ${{ inputs.translationOnly }}
           CAPTURES_VOCABULAIRE: ${{ inputs.vocabularyOnly }}
           CAPTURES_LECTURE: ${{ inputs.readerOnly }}
+          CAPTURES_DIRECT: ${{ inputs.liveOnly }}
         run: bash Outils/simulateur.sh "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/Lafzya.app" "$RUNNER_TEMP/resultats"
       - name: Captures des parcours de lecture
         if: always() && inputs.capture

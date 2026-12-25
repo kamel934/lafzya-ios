@@ -43,17 +43,48 @@ if [[ "${VERIFIER_VOIX:-false}" == "true" ]]; then
     echo "V5 disponible hors connexion et suivi de Ya-Sin validé."
     exit 0
 fi
+# Part du processeur prise par l’app pendant trois secondes, et sa mémoire.
+# Un écran en place ne doit presque plus rien calculer. Sinon, la pile dit ce qui l’occupe.
+mesurer() {
+    perl -MTime::HiRes=time,sleep -e '
+        my ($name, $pid) = @ARGV;
+        sub cpu { my $s = 0; $s = $s * 60 + $_ for split /:/, `ps -o time= -p $pid`; $s }
+        my ($t, $c) = (time, cpu());
+        sleep 3;
+        my $share = 100 * (cpu() - $c) / (time - $t);
+        printf "%s : processeur %d %%, mémoire %d Mo\n", $name, $share, `ps -o rss= -p $pid` / 1024;
+        print `sample $pid 2 -file /dev/stdout 2>/dev/null | head -n 160` if $share > 60;
+    ' "$1" "$2"
+}
 capture() {
-    local name=$1
+    local name=$1 pid pause=6
     shift
-    xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@"
+    pid=$(xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@" | awk '{ print $NF }')
     case "$name" in
-        Ecoute|Explorer|Papier*) sleep 14 ;;
-        *) sleep 9 ;;
+        Ecoute|Explorer|Papier*) pause=11 ;;
     esac
+    sleep "$pause"
+    mesurer "$name" "$pid"
     xcrun simctl io "$device" screenshot "$out/$name.png"
     xcrun simctl terminate "$device" "$bundle"
 }
+# La traduction en direct et le Moushaf papier, seuls ou avec les autres écrans de lecture.
+captures_direct() {
+    capture Direct -PageTest -Direct
+    capture DirectNuit -PageTest -Direct -Nuit
+    capture DirectLong -PageTest -Direct -Long
+    capture DirectAttente -PageTest -Direct -Attente
+    capture DirectReplie -PageTest -Direct -Replie
+    capture DirectOptions -PageTest -Direct -Options
+    capture Ailleurs -PageTest -Ailleurs
+    capture Papier -PageTest -Papier
+    capture PapierNuit -PageTest -Papier -Nuit
+    capture PapierVide -PageTest -Papier -SansMot
+}
+if [[ "${CAPTURES_DIRECT:-false}" == "true" ]]; then
+    captures_direct
+    exit 0
+fi
 if [[ "${CAPTURES_MASQUE:-false}" == "true" ]]; then
     capture Premier -PageTest -Suivi -Voile -Ala -Liaison -SansErreur
     capture Suivant -PageTest -Suivi -Voile -Ala -SansErreur
@@ -115,16 +146,7 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture FicheRacine -PageTest -Fiche -Racine
     capture FichePassages -PageTest -Fiche -Passages
     capture FicheNuit -PageTest -Fiche -Nuit
-    capture Direct -PageTest -Direct
-    capture DirectNuit -PageTest -Direct -Nuit
-    capture DirectLong -PageTest -Direct -Long
-    capture DirectAttente -PageTest -Direct -Attente
-    capture DirectReplie -PageTest -Direct -Replie
-    capture DirectOptions -PageTest -Direct -Options
-    capture Ailleurs -PageTest -Ailleurs
-    capture Papier -PageTest -Papier
-    capture PapierNuit -PageTest -Papier -Nuit
-    capture PapierVide -PageTest -Papier -SansMot
+    captures_direct
     capture Ecoute -PageTest -Fixe -Ecoute
     capture Surligner -PageTest -Surligner -Selection
     # En dernier : cette séance est enregistrée dans le simulateur.
