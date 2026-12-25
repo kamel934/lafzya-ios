@@ -87,7 +87,9 @@ struct PanelView: View {
                     : "Cette édition ne signale pas le tafkhim. La calligraphie change légèrement avec le tajwid, les lignes restent en place.")
             }
             Section("Gestes") {
-                Label("Touchez le micro pour réciter. Maintenez-le pour écouter ou passer un test.", systemImage: "mic.fill")
+                Label("Touchez le micro pour réciter. Maintenez-le pour écouter, passer un test ou traduire en direct.", systemImage: "mic.fill")
+                Label("« Traduire en direct » suit un imam, une radio ou une vidéo : le français s’allume mot à mot. Votre lecture vous attend à sa place.", systemImage: "captions.bubble")
+                Label("« Moushaf papier », dans Options, reconnaît la page d’un Moushaf de Médine. Montrez un mot du doigt pour ouvrir sa fiche.", systemImage: "text.viewfinder")
                 Label("En récitant, le taux est vert à 100 % et passe au rouge dès 96 %. Touchez-le pour ouvrir l’historique.", systemImage: "percent")
                 Label("Touchez « Fr » pour afficher ou retirer la traduction. Glissez dessus pour changer de verset.", systemImage: "character.bubble")
                 Label("Hors récitation, touchez la flèche au bout de la traduction pour lire toute la page en français.", systemImage: "text.alignleft")

@@ -700,5 +700,5 @@ extension Reader {
 struct RecitationClock {
     private var last: TimeInterval = 0
     mutating func heard(at time: TimeInterval) { last = time }
-    func expired(at time: TimeInterval) -> Bool { time-last >= 30 }
+    func expired(at time: TimeInterval, after limit: TimeInterval = 30) -> Bool { time-last >= limit }
 }

@@ -185,6 +185,29 @@ struct Corpus {
         return NSRange(location:start, length:length)
     }
 
+    // Toute la phrase, coupée là où un mot arabe la fait avancer. La ponctuation et les petits mots
+    // sans équivalent suivent le morceau qui les précède. Une expression commune paraît au premier de ses mots.
+    func frenchParts(of verse: Verse, in chapter: Int) -> [FrenchPart] {
+        let length = verse.meaning.utf16.count
+        guard length > 0 else { return [] }
+        var owners = [Int?](repeating: nil, count: length)
+        for i in verse.words.indices.reversed() {
+            guard let range = frenchRange(at: Position(chapter: chapter, verse: verse.id, index: i), in: verse) else { continue }
+            for at in range.location..<NSMaxRange(range) { owners[at] = i }
+        }
+        var owner = owners.lazy.compactMap { $0 }.first ?? 0
+        var parts: [FrenchPart] = []
+        var start = 0
+        for at in 0..<length {
+            guard let next = owners[at], next != owner else { continue }
+            if at > start { parts.append(FrenchPart(index: owner, range: NSRange(location: start, length: at - start))) }
+            owner = next
+            start = at
+        }
+        parts.append(FrenchPart(index: owner, range: NSRange(location: start, length: length - start)))
+        return parts
+    }
+
     private func frenchEntries(_ p: Position) -> [Int]? {
         frenchRanges[p.verse == 0 ? "1:1" : "\(p.chapter):\(p.verse)"]
     }
@@ -219,6 +242,11 @@ struct Corpus {
         if info.basmala { verses.insert(opening, at: 0) }
         return Reading(chapter: info, verses: verses)
     }
+}
+
+struct FrenchPart: Equatable {
+    let index: Int
+    let range: NSRange
 }
 
 struct SavedWord: Codable, Identifiable {
@@ -291,8 +319,7 @@ struct Mushaf {
         self.edition = edition
         pdf = directory.appendingPathComponent("Moushaf\(edition.rawValue).pdf")
         tajwidPDF = edition == .madani1405 ? directory.appendingPathComponent("Tajwid1405.pdf") : pdf
-        let data = try Data(contentsOf: directory.appendingPathComponent("pages\(edition.rawValue).json"))
-        let pages = try JSONDecoder().decode([[WordRegion]].self, from: data)
+        let pages = try Self.regions(of: edition, in: directory)
         var numbers: [Position: Int] = [:]
         for (index, regions) in pages.enumerated() {
             for region in regions {
@@ -307,6 +334,12 @@ struct Mushaf {
         self.pages = pages
         verseWordCounts = pages.map { row in row.reduce(0) { $0 + ($1.position.verse > 0 ? 1 : 0) } }
         lookup = numbers
+    }
+
+    // Les places des mots seules : le Moushaf papier n’a pas toujours la mise en page choisie dans l’app.
+    static func regions(of edition: Edition, in directory: URL) throws -> [[WordRegion]] {
+        let data = try Data(contentsOf: directory.appendingPathComponent("pages\(edition.rawValue).json"))
+        return try JSONDecoder().decode([[WordRegion]].self, from: data)
     }
 
     func page(of position: Position) -> Int? { lookup[position] }

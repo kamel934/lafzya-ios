@@ -48,7 +48,7 @@ capture() {
     shift
     xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@"
     case "$name" in
-        Ecoute|Explorer) sleep 14 ;;
+        Ecoute|Explorer|Papier*) sleep 14 ;;
         *) sleep 9 ;;
     esac
     xcrun simctl io "$device" screenshot "$out/$name.png"
@@ -115,6 +115,16 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture FicheRacine -PageTest -Fiche -Racine
     capture FichePassages -PageTest -Fiche -Passages
     capture FicheNuit -PageTest -Fiche -Nuit
+    capture Direct -PageTest -Direct
+    capture DirectNuit -PageTest -Direct -Nuit
+    capture DirectLong -PageTest -Direct -Long
+    capture DirectAttente -PageTest -Direct -Attente
+    capture DirectReplie -PageTest -Direct -Replie
+    capture DirectOptions -PageTest -Direct -Options
+    capture Ailleurs -PageTest -Ailleurs
+    capture Papier -PageTest -Papier
+    capture PapierNuit -PageTest -Papier -Nuit
+    capture PapierVide -PageTest -Papier -SansMot
     capture Ecoute -PageTest -Fixe -Ecoute
     capture Surligner -PageTest -Surligner -Selection
     # En dernier : cette séance est enregistrée dans le simulateur.

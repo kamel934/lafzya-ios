@@ -1,4 +1,6 @@
 Ressources/Moushaf1421.* binary
+Lafzya/Corpus/*.bin binary
+Tests/Papier/*.pgm binary
 *.sh text eol=lf
 *.swift text eol=lf
 *.yml text eol=lf

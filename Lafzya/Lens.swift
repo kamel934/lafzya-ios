@@ -9,6 +9,7 @@ struct VerseTranslation: View {
     let focusedWord: Position?
     // Absent pendant la récitation : un toucher involontaire ne doit rien ouvrir sur la page.
     let openPage: (() -> Void)?
+    let enlarge: String
     // Un mot est choisi : toucher la phrase ouvre ou ferme sa fiche. La page garde son bouton.
     let openWord: (() -> Void)?
     let wordOpen: Bool
@@ -61,7 +62,7 @@ struct VerseTranslation: View {
                 Button(action:openPage) {
                     Image(systemName:"chevron.up").font(.system(size:14,weight:.bold))
                         .foregroundStyle(ink.soft).frame(width:44,height:Self.height)
-                }.accessibilityLabel("Toute la page en français")
+                }.accessibilityLabel(enlarge)
             }
         }
         .padding(.leading,24).padding(.trailing,openPage == nil ? 20 : 4)

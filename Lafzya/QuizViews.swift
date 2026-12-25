@@ -221,6 +221,8 @@ struct QuizView: View {
         ending = false
         quiz.temporary = config.temporary
         quiz.prepare(list)
+        // Les questions passent d’une page à l’autre sans toucher à sa lecture.
+        if quiz.running { reader.beginVisit() }
         paused = false
         skip = false
         quitting = false
@@ -269,6 +271,7 @@ struct QuizView: View {
             reader.selectInPanel(saved)
             reader.study.mask(wasMasked,at:saved)
         }
+        reader.endVisit()
     }
 
     private func round(_ q:Question) -> some View {

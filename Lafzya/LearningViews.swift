@@ -782,7 +782,7 @@ enum WidgetSync {
         reader.refreshCourse()
         let due = reader.course.revision.count
         let values = ["due":due, "verses":reader.study.totals.today.completed,
-                      "page":reader.page, "streak":reader.learning.streak()]
+                      "page":reader.homePage, "streak":reader.learning.streak()]
         let same = (db.object(forKey:"published") as? Date).map { Calendar.current.isDateInToday($0) } ?? false
         if same && values.allSatisfy({ db.integer(forKey:$0.key) == $0.value }) { return }
         for (k,v) in values { db.set(v,forKey:k) }

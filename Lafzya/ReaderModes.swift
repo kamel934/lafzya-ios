@@ -26,7 +26,8 @@ struct ReaderControlStyle: ButtonStyle {
 
 // Un seul panneau à la fois, posé sur la barre. Le Moushaf reste visible au-dessus.
 // La fiche d’un mot laisse la phrase et la page actives : on passe d’un mot à l’autre sans la fermer.
-enum ReaderSheet { case modes, options, listen, page, word }
+// Pendant la traduction en direct, le verset entendu occupe le panneau, et la barre une fois replié.
+enum ReaderSheet { case modes, options, listen, page, word, live }
 
 // Un message court dans la première ligne, jamais sur la page.
 private struct ReaderNote {
@@ -51,8 +52,8 @@ private struct ReaderChoice: Identifiable {
     var id: String { title }
 }
 
-// Pièces communes à la barre et au surlignage.
-private struct BarMessage<Keys:View>: View {
+// Pièces communes à la barre, au surlignage et au Moushaf papier.
+struct BarMessage<Keys:View>: View {
     let ink: BarInk
     let title: String
     let detail: String
@@ -79,7 +80,7 @@ private struct BarMessage<Keys:View>: View {
     }
 }
 
-private struct BarKey: View {
+struct BarKey: View {
     let ink: BarInk
     let title: String
     var hint = ""
@@ -118,6 +119,7 @@ struct ReaderDock: View {
     let focusedWord: Position?
     let translating: Bool
     let openHistory: () -> Void
+    let openPaper: () -> Void
     @AppStorage("reciter") private var reciter = "ali-hudhaifi"
     @GestureState private var primaryPressed = false
     @State private var note: ReaderNote?
@@ -136,7 +138,7 @@ struct ReaderDock: View {
             if let sheet {
                 if sheet != .word {
                     Color.clear.contentShape(Rectangle())
-                        .onTapGesture { show(nil) }
+                        .onTapGesture { show(behind) }
                         .accessibilityHidden(true)
                 }
                 panel(sheet)
@@ -147,8 +149,11 @@ struct ReaderDock: View {
         .buttonStyle(ReaderControlStyle())
         .foregroundStyle(ink.text)
         .onChange(of:running) { _,_ in
-            note = nil
-            sheet = nil
+            if voice.translating { show(.live) }
+            else {
+                note = nil
+                sheet = nil
+            }
         }
         .onChange(of:lensOpen) { _,_ in note = nil }
         .onChange(of:focusedWord == nil) { _,none in if none && sheet == .word { show(nil) } }
@@ -191,6 +196,9 @@ struct ReaderDock: View {
 
     private var covered: Bool { sheet != nil && sheet != .word }
 
+    // Les options ouvertes pendant la traduction en direct se referment sur le grand texte.
+    private var behind: ReaderSheet? { voice.translating && sheet == .options ? .live : nil }
+
     private func show(_ item:ReaderSheet?) {
         note = nil
         withAnimation(reduced ? nil : .easeOut(duration:0.2)) { sheet = item }
@@ -202,8 +210,8 @@ struct ReaderDock: View {
         ReaderLine(ReaderLine.State(
             microphone:voice.state, interrupted:voice.interrupted != nil, paused:voice.paused, flagged:study.latest != nil,
             undo:reader.markerUndo != nil && !running && !translating && !study.masked, note:note != nil,
-            masked:study.masked, exam:study.exam, recognized:!study.spoken.isEmpty,
-            translation:translating, outcome:study.outcome != nil))
+            masked:study.masked, exam:study.exam, recognized:voice.translating ? voice.heard != nil : !study.spoken.isEmpty,
+            translation:translating, away:!speaker.active && reader.homePage != reader.page, outcome:study.outcome != nil))
     }
 
     @ViewBuilder private var line: some View {
@@ -243,14 +251,23 @@ struct ReaderDock: View {
             }
         case .hidden: hints
         case .preparing: BarMessage(ink:ink,title:"Préparation du micro",detail:"Un instant") { EmptyView() }
-        case .searching: BarMessage(ink:ink,title:"Récitez",detail:drillPlace ?? "Lafzya trouve le passage") { EmptyView() }
+        case .searching:
+            BarMessage(ink:ink,title:voice.translating ? "Lafzya écoute" : "Récitez",
+                       detail:voice.translating ? "Approchez l’iPhone de la voix" : drillPlace ?? "Lafzya trouve le passage") { EmptyView() }
         case .ambiguous: BarMessage(ink:ink,title:"Continuez",detail:"Plusieurs passages se ressemblent") { EmptyView() }
         case .translation:
             VerseTranslation(reader:reader,tracking:running,focusedWord:focusedWord,
-                             openPage:voice.active ? nil : { show(.page) },
+                             openPage:voice.translating ? { show(.live) } : voice.active ? nil : { show(.page) },
+                             enlarge:voice.translating ? "Agrandir la traduction" : "Toute la page en français",
                              openWord:running || focusedWord == nil ? nil : { show(sheet == .word ? nil : .word) },
                              wordOpen:sheet == .word)
                 .id(reader.position.key)
+        case .away:
+            BarMessage(ink:ink,title:"Votre lecture vous attend",
+                       detail:"Page \(reader.homePage)" + (reader.home.map { ", " + reader.corpus.chapters[$0.chapter-1].name } ?? "")) {
+                BarKey(ink:ink,title:"Revenir",hint:"Retrouver votre page") { reader.returnHome() }
+                BarRound(ink:ink,symbol:"xmark",title:"Rester sur cette page") { reader.stayHere() }
+            }
         case .outcome:
             if let end = study.outcome {
                 BarMessage(ink:ink,title:end.title,detail:end.errors == 0 ? "Aucune erreur" : "Touchez le taux pour voir vos erreurs") {
@@ -352,8 +369,8 @@ struct ReaderDock: View {
                 if speaker.active {
                     adjust
                 } else {
-                    if voice.active { errors } else { more }
-                    eye
+                    if voice.active && !voice.translating { errors } else { more }
+                    eye.disabled(voice.translating)
                 }
             }
             primary.padding(.leading,2)
@@ -362,6 +379,7 @@ struct ReaderDock: View {
 
     @ViewBuilder private var lead: some View {
         if speaker.active { playback }
+        else if voice.translating { source }
         else if voice.active { live }
         else if let end = study.outcome {
             board(errors:end.errors,average:end.errorsPerPage,percent:end.precisionPercent) { Text(end.clock) }
@@ -390,6 +408,19 @@ struct ReaderDock: View {
         }
         .disabled(study.exam)
         .accessibilityHint("Choisir une page, une sourate ou un verset")
+    }
+
+    // Où en est la voix. Rien à toucher ici, pour ne pas l’interrompre par mégarde.
+    private var source: some View {
+        VStack(alignment:.leading,spacing:1) {
+            Text(voice.heard == nil ? "En direct" : chapter.name).font(.system(size:15.5,weight:.bold))
+            Group {
+                if voice.heard == nil { Text(voice.startedAt,style:.timer) }
+                else { Text(verbatim:"Page \(reader.page), Juz \(reader.section.juz), Hizb \(reader.section.hizb)") }
+            }.font(.system(size:12.5,weight:.medium)).monospacedDigit().foregroundStyle(ink.soft)
+        }
+        .lineLimit(1).minimumScaleFactor(0.75).padding(.leading,24)
+        .accessibilityElement(children:.combine)
     }
 
     private var verse: some View {
@@ -505,8 +536,9 @@ struct ReaderDock: View {
 
     // Le seul interrupteur de la traduction. Son état est conservé pour le micro et l’écoute.
     private var french: some View {
-        let on = !study.masked && (running ? reader.translateWhileReciting : lensOpen)
+        let on = !study.masked && (voice.translating ? sheet == .live : running ? reader.translateWhileReciting : lensOpen)
         return Button {
+            if voice.translating { show(on ? nil : .live); return }
             if sheet != nil { show(nil) }
             if running { reader.translateWhileReciting.toggle() }
             else {
@@ -522,7 +554,7 @@ struct ReaderDock: View {
     }
 
     private var more: some View {
-        Button { show(sheet == .options ? nil : .options) } label: {
+        Button { show(sheet == .options ? behind : .options) } label: {
             slot(sheet == .options,dot:sheet != .options && !study.unresolved.isEmpty) {
                 Image(systemName:"square.grid.2x2").font(.system(size:19,weight:.semibold))
             }
@@ -599,9 +631,9 @@ struct ReaderDock: View {
             .sensoryFeedback(.impact(weight:.light),trigger:sheet == .modes) { _, opened in opened }
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(running ? "Arrêter" : ReaderMode.recite.rawValue)
-            .accessibilityHint(running ? "" : "Appui long pour écouter ou passer un test")
+            .accessibilityHint(running ? "" : "Appui long pour écouter, passer un test ou traduire en direct")
             .accessibilityAction { activate() }
-            .accessibilityAction(named:"Réciter, écouter ou test") { showModes() }
+            .accessibilityAction(named:"Réciter, écouter, test ou traduire") { showModes() }
     }
 
     private func showModes() {
@@ -623,6 +655,9 @@ struct ReaderDock: View {
         study.clearOutcome()
         switch item {
         case .recite: voice.start(.anywhere,reader:reader)
+        case .translate:
+            if study.masked { reader.toggleMask() }
+            voice.translate(reader)
         case .test: reader.panel = .quiz
         case .listen:
             if study.masked { reader.toggleMask() }
@@ -650,6 +685,7 @@ struct ReaderDock: View {
                     lensOpen = true
                 }
             case .word: WordSheet(reader:reader,ink:ink) { added in learned(added) }
+            case .live: LiveTranslation(reader:reader,voice:voice,ink:ink) { show(nil) }
             }
         }
         .frame(maxWidth:.infinity)
@@ -662,32 +698,39 @@ struct ReaderDock: View {
                 .padding(.bottom,-60)
         }
         .accessibilityElement(children:.contain)
-        .accessibilityAction(.escape) { show(nil) }
+        .accessibilityAction(.escape) { show(behind) }
     }
 
     private var modes: some View {
         HStack(spacing:6) {
-            ForEach([ReaderMode.recite,.listen,.test],id:\.self) { item in
-                Button { start(item) } label: {
-                    VStack(spacing:8) {
-                        Image(systemName:item.symbol).font(.system(size:23,weight:.semibold)).frame(height:28)
-                        Text(item.rawValue).font(.system(size:15,weight:.semibold))
-                    }
-                    .frame(maxWidth:.infinity).frame(height:84)
-                    .background(ink.key,in:RoundedRectangle(cornerRadius:22,style:.continuous))
-                }.accessibilityLabel(item.rawValue)
+            ForEach([ReaderMode.recite,.listen,.test,.translate],id:\.self) { item in
+                tile(item.rawValue,item.symbol) { start(item) }
             }
         }.padding(.horizontal,14).padding(.top,12).padding(.bottom,8)
+    }
+
+    private func tile(_ title:String,_ symbol:String,on:Bool = false,action:@escaping ()->Void) -> some View {
+        Button(action:action) {
+            VStack(spacing:8) {
+                Image(systemName:symbol).font(.system(size:23,weight:.semibold)).frame(height:28)
+                Text(title).font(.system(size:15,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(on ? ink.litText : ink.text)
+            .padding(.horizontal,6).frame(maxWidth:.infinity).frame(height:84)
+            .background(on ? ink.lit : ink.key,in:RoundedRectangle(cornerRadius:22,style:.continuous))
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var choices: [ReaderChoice] {
         let kept = reader.bookmarkHere != nil
         let marked = lensOpen && reader.highlights.contains { $0.contains(reader.position) }
         return [
-            ReaderChoice(title:"Écouter",symbol:"headphones") { start(.listen) },
+            ReaderChoice(title:"Écouter",symbol:"headphones",enabled:!voice.translating) { start(.listen) },
             ReaderChoice(title:"Accueil",symbol:"house") { reader.panel = .home },
             ReaderChoice(title:"Tafsir",symbol:"text.book.closed") { openTafsir() },
-            ReaderChoice(title:marked ? "Modifier" : "Surligner",symbol:"highlighter",on:marked,enabled:!study.masked) {
+            ReaderChoice(title:marked ? "Modifier" : "Surligner",symbol:"highlighter",on:marked,enabled:!study.masked && !voice.translating) {
                 reader.beginMarker(at:lensOpen ? reader.position : nil)
             },
             ReaderChoice(title:"Erreurs",symbol:"exclamationmark.circle",on:showErrors,dot:!study.unresolved.isEmpty) { colorErrors(true) },
@@ -706,6 +749,15 @@ struct ReaderDock: View {
 
     private var options: some View {
         VStack(spacing:14) {
+            HStack(spacing:8) {
+                tile("Traduire en direct",ReaderMode.translate.symbol,on:voice.translating) {
+                    if voice.translating { voice.stop() } else { start(.translate) }
+                }
+                tile("Moushaf papier","text.viewfinder") {
+                    show(nil)
+                    openPaper()
+                }.disabled(voice.translating)
+            }.padding(.horizontal,8)
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:4),spacing:6) {
                 ForEach(choices) { item in
                     Button(action:item.action) {

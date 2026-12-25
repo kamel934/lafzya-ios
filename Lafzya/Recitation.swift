@@ -23,6 +23,38 @@ enum ListeningState: Equatable {
     case off, preparing, searching, ambiguous, following, stopping
 }
 
+// La traduction en direct suit la voix d’un autre : un imam, une radio, une vidéo.
+// Un mot qui continue le passage est suivi aussitôt. Après un silence, le moteur poursuit parfois
+// de lui-même la récitation déjà finie : la suite doit alors se confirmer. Un saut aussi.
+struct LiveTrail {
+    private(set) var place: Position?
+    private var heard = 0.0
+    private var run: [Position] = []
+
+    // Le temps est celui de l’audio reçu, en millisecondes.
+    mutating func hear(_ next: Position, at ms: Double) -> Bool {
+        // La basmala ouvre presque toutes les sourates : elle ne ramène pas à la première page.
+        if let place, place.chapter != 1, next.key == Position.start.key { return false }
+        // Le moteur redonne parfois le dernier mot dans un silence : personne n’a récité.
+        if next == place && run.isEmpty { return false }
+        let need: Int
+        if let place { need = !next.follows(place) ? 2 : ms - heard < 8000 ? 1 : 4 } else { need = 1 }
+        if let last = run.last, next.follows(last) { run.append(next) } else { run = [next] }
+        guard run.count >= need else { return false }
+        place = next
+        heard = ms
+        run = []
+        return true
+    }
+}
+
+private extension Position {
+    // Plus loin dans le même verset, ou dans le verset d’après.
+    func follows(_ p: Position) -> Bool {
+        chapter == p.chapter && (verse == p.verse ? index >= p.index : verse == p.verse + 1)
+    }
+}
+
 // Ne jamais avancer le lecteur sur une hypothèse isolée éloignée du passage.
 struct PassageOrder {
     enum Decision: Equatable {

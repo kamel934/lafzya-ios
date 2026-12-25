@@ -4,6 +4,7 @@ import UIKit
 // La fiche du mot choisi, posée sur la barre : le mot entre ses voisins, sa racine, puis ses passages.
 // Elle suit le mot sélectionné. La page reste visible au-dessus et ne bouge pas.
 struct WordSheet: View {
+    static let height: CGFloat = 228
     let reader: Reader
     let ink: BarInk
     // Vrai quand le mot vient d’être ajouté au vocabulaire, faux quand il vient d’en être retiré.
@@ -38,7 +39,7 @@ struct WordSheet: View {
             }
         }
         .frame(maxWidth:.infinity,alignment:.top)
-        .frame(height:level == .word ? 228 : 358,alignment:.top)
+        .frame(height:level == .word ? Self.height : 358,alignment:.top)
         .overlay(alignment:.bottom) { ink.rule.frame(height:1).padding(.horizontal,20) }
         .animation(reduced ? nil : .easeOut(duration:0.2),value:level)
         .onChange(of:word) { _,_ in opened = nil }

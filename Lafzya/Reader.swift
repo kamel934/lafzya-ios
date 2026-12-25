@@ -9,7 +9,7 @@ enum Panel: String, Identifiable {
 
 // La première ligne de la barre porte un seul message à la fois, toujours à la même hauteur.
 enum ReaderLine: Equatable {
-    case resume, pause, alert, undo, note, hidden, preparing, searching, ambiguous, translation, outcome, progress
+    case resume, pause, alert, undo, note, hidden, preparing, searching, ambiguous, translation, away, outcome, progress
 
     struct State {
         var microphone = ListeningState.off
@@ -17,7 +17,7 @@ enum ReaderLine: Equatable {
         var undo = false, note = false
         var masked = false, exam = false
         var recognized = false
-        var translation = false, outcome = false
+        var translation = false, away = false, outcome = false
     }
 
     // Du plus urgent au plus calme. Une page cachée ne laisse jamais passer la traduction.
@@ -34,6 +34,7 @@ enum ReaderLine: Equatable {
         }
         else if now.translation && !now.masked && !now.exam { self = .translation }
         else if now.outcome && !live { self = .outcome }
+        else if now.away && !live { self = .away }
         else { self = .progress }
     }
 }
@@ -45,7 +46,7 @@ enum ReaderLine: Equatable {
     var marker: MarkerDraft?
     var markerUndo: (id:UUID, message:String, list:[PassageMark])?
     private var priorChapters: [Position]
-    var recent: [Position] { [position] + priorChapters }
+    var recent: [Position] { [home ?? position] + priorChapters }
     let study: Study
     let readLog: ReadingLog
     let learning: Learning
@@ -69,6 +70,47 @@ enum ReaderLine: Equatable {
     var locator: Position?
     // La position de lecture existe même quand aucun mot n’a été choisi.
     private var selectedWord: Position?
+    // Sa propre lecture, gardée pendant que la page suit une autre voix ou un Moushaf papier.
+    private(set) var home: Position?
+    @ObservationIgnored private var visiting = false
+    var homePage: Int { corpus.mushaf.page(of: home ?? position) ?? 1 }
+
+    func beginVisit() {
+        visiting = true
+        if home == nil { home = position }
+    }
+
+    // Restée sur la même page, la visite n’a rien à rendre.
+    func endVisit() {
+        visiting = false
+        if let home, homePage == page { settle(from: home) }
+    }
+
+    func returnHome() {
+        visiting = false
+        guard let home else { return }
+        // Changer de sourate ferme le panneau ouvert. Ici, il n’a pas à bouger.
+        let screen = panel
+        select(home)
+        panel = screen
+    }
+
+    func stayHere() {
+        visiting = false
+        if let home { settle(from: home) }
+    }
+
+    // La position affichée devient sa lecture.
+    private func settle(from prior: Position) {
+        home = nil
+        if position.chapter != prior.chapter {
+            priorChapters.removeAll { $0.chapter == position.chapter }
+            priorChapters.insert(prior, at: 0)
+            priorChapters = Array(priorChapters.prefix(7))
+            defaults.set(try? JSONEncoder().encode(priorChapters), forKey: "priorChapters")
+        }
+        defaults.set(try? JSONEncoder().encode(position), forKey: "position")
+    }
 
     func focusedWord(following: Bool) -> Position? {
         following ? position : selectedWord
@@ -239,15 +281,12 @@ enum ReaderLine: Equatable {
     func choose(_ next: Position, focusWord: Bool = false) {
         guard reading.contains(next) else { return }
         study.clearOutcome()
-        if next.chapter != position.chapter {
-            priorChapters.removeAll { $0.chapter == next.chapter }
-            priorChapters.insert(position, at: 0)
-            priorChapters = Array(priorChapters.prefix(7))
-            defaults.set(try? JSONEncoder().encode(priorChapters), forKey: "priorChapters")
-        }
+        let prior = home ?? position
+        // Après une visite, toucher un mot de la page n’engage à rien. La tourner, si.
+        let passing = visiting || (home != nil && next != home && corpus.mushaf.page(of: next) == page)
         position = next
         selectedWord = focusWord ? next : nil
-        defaults.set(try? JSONEncoder().encode(next), forKey: "position")
+        if !passing { settle(from: prior) }
     }
 
     func open(_ id: Int, at target: Position? = nil, fromEnd: Bool = false, tracking: Bool = false, focusWord: Bool = false) {

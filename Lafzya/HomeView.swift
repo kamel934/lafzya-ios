@@ -39,14 +39,18 @@ struct HomeView: View {
     private var dashboard: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:17) {
-                Button { reader.panel = nil } label: {
+                let place = reader.home ?? reader.position
+                Button {
+                    reader.returnHome()
+                    reader.panel = nil
+                } label: {
                     ZStack(alignment:.leading) {
                         Horizon()
                         VStack(alignment:.leading,spacing:9) {
                             Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.caption.weight(.medium))
                             Text(Calendar.current.component(.hour,from:Date()) < 18 ? "Bonjour" : "Bonsoir")
                                 .font(.system(.largeTitle,design:.serif).bold())
-                            Text("\(reader.reading.chapter.name) · \(reader.verse.title) · p. \(reader.page)")
+                            Text("\(reader.corpus.chapters[place.chapter-1].name) · \(place.verse == 0 ? "Basmala" : "Verset \(place.verse)") · p. \(reader.homePage)")
                                 .font(.subheadline.weight(.medium))
                             Label("Reprendre",systemImage:"book.fill")
                                 .font(.subheadline.bold()).padding(.horizontal,16).frame(height:40)

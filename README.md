@@ -2,7 +2,9 @@
 
 Lafzya est un lecteur du Coran en SwiftUI. Les pages des éditions de Médine 1441H, 1421H et 1405H conservent leurs lignes. Un appui long affiche le verset en français et met en évidence le sens du mot sélectionné. Toucher ce mot dans la phrase ouvre sa fiche : son sens dans le verset, sa nature, sa racine et les autres passages où il apparaît.
 
-Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le micro lance la récitation. Le maintenir permet de choisir entre écouter un récitateur, réciter et tester sa mémorisation. **Options** regroupe notamment l’accueil, le tafsir, le programme, le vocabulaire et les réglages.
+Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le micro lance la récitation. Le maintenir permet de choisir entre écouter un récitateur, réciter, tester sa mémorisation et traduire en direct. **Options** regroupe notamment l’accueil, le tafsir, le programme, le vocabulaire et les réglages.
+
+**Traduire en direct** suit la voix d’un imam, d’une radio ou d’une vidéo lue par un autre appareil. L’app retrouve le verset, tourne la page et allume le français mot à mot. **Moushaf papier** reconnaît à l’appareil photo une page d’un Moushaf de Médine de 604 pages et ouvre la fiche du mot montré du doigt. Ces deux fonctions ont été essayées sur des prières et des photos simulées, pas encore en conditions réelles.
 
 ## Compiler sur Mac
 
@@ -12,6 +14,6 @@ Les workflows manuels iOS et IPA iPhone non signé assemblent automatiquement le
 
 ## Données
 
-Les commentaires français sont consultables en ligne dans cette distribution. Le suivi vocal Tilawa et le programme utilisent les données locales. L’évaluation vocale est expérimentale. Un enseignant peut aider à vérifier la récitation. Le français surligné est un alignement automatique.
+Les commentaires français sont consultables en ligne dans cette distribution. Le suivi vocal Tilawa et le programme utilisent les données locales. Le son du micro et l’image de l’appareil photo sont analysés sur l’iPhone, sans être envoyés. L’évaluation vocale est expérimentale. Un enseignant peut aider à vérifier la récitation. Le français surligné est un alignement automatique.
 
 Consulter [les sources et limites](SOURCES.md), la [licence de la police](LICENCE-POLICE.txt), les [crédits du modèle vocal](Lafzya/Corpus/Voice/Credits.txt), [Swift FSRS](Vendor/FSRS/LICENSE) et [FSRS 7](Vendor/FSRS7-LICENSE). Les ressources tierces conservent leurs conditions respectives.

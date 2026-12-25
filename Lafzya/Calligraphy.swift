@@ -45,6 +45,8 @@ struct BarInk {
     // Les lettres de la racine, dans la fiche d’un mot et jamais sur la page.
     var root: UIColor { UIColor(rgb: night ? 0xFF9A5C : 0xD4511B) }
     var wave: Color { pick(0xFF7A45, 0xFF9A5C) }
+    // Les mots français pas encore récités, pendant la traduction en direct.
+    var wait: UIColor { UIColor(rgb: night ? 0x7D6F78 : 0x9A8894) }
     var alert: Color { pick(0xD9263C, 0xFF6A5E) }
 }
 

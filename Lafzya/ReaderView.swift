@@ -11,6 +11,7 @@ import AVFAudio
     @State private var lensOpen = false
     @AppStorage("welcomeCompleted") private var welcomeCompleted = false
     @State private var sheet: ReaderSheet?
+    @State private var paperOpen = false
     @State private var historyChapter: Chapter?
     @State private var safeInsets = EdgeInsets()
     @State private var speaker = SurahPlayer()
@@ -19,16 +20,22 @@ import AVFAudio
     private var sheetAnimation: Animation? { reduceMotion ? nil : .easeOut(duration:0.2) }
     private var canRead: Bool {
         scenePhase == .active && welcomeCompleted && sheet != .listen && historyChapter == nil &&
-        reader.panel == nil && !reader.study.masked && !reader.study.exam
+        reader.panel == nil && !reader.study.masked && !reader.study.exam && !voice.translating && !paperOpen
     }
     private var visiblePassages: [PassageMark] {
         reader.study.exam || reader.study.masked ? [] : reader.highlights
     }
     private var translating: Bool {
-        reader.showsTranslation(manual:lensOpen, playback:speaker.active, microphone:voice.state)
+        voice.translating ? voice.heard != nil
+            : reader.showsTranslation(manual:lensOpen, playback:speaker.active, microphone:voice.state)
     }
     private var palette: Palette { Palette(night: reader.night) }
-    private var focusedWord: Position? { speaker.active ? (speaker.word == nil ? nil : reader.position) : reader.focusedWord(following: voice.state == .following) }
+    private var focusedWord: Position? {
+        if speaker.active { return speaker.word == nil ? nil : reader.position }
+        // En direct, le repère s’éteint pendant les silences.
+        if voice.translating { return voice.quiet ? nil : voice.heard }
+        return reader.focusedWord(following: voice.state == .following)
+    }
 
     private var page: some View {
         GeometryReader { area in
@@ -44,6 +51,7 @@ import AVFAudio
         // « Reprendre » se trouve dans la barre : une pause ou une interruption la fait revenir.
         .onChange(of:voice.paused) { _,paused in if paused { setFullScreen(false) } }
         .onChange(of:voice.interrupted != nil) { _,stopped in if stopped { setFullScreen(false) } }
+        .onChange(of:voice.translating) { _,_ in setFullScreen(false) }
         .statusBarHidden(expanded)
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
         .background(palette.bar.page.ignoresSafeArea())
@@ -56,8 +64,8 @@ import AVFAudio
             PrintedPage(reader: reader, number: reader.page, selection: reader.position,
                         tajwid: reader.tajwid, night: reader.night,
                         highlightWord: !reader.study.masked && focusedWord != nil,
-                        highlight: !reader.study.masked && !voice.active &&
-                            (translating || speaker.active || reader.locator == reader.position),
+                        highlight: !reader.study.masked && (voice.translating ? translating : !voice.active &&
+                            (translating || speaker.active || reader.locator == reader.position)),
                         recited: voice.active ? reader.study.lastMaskedWord : nil,
                         concealed: reader.study.concealed(on: reader.corpus.mushaf.pages[reader.page - 1]),
                         flagged: reader.study.errorMarks(show:showErrors),
@@ -128,7 +136,7 @@ import AVFAudio
                 if reader.readLog.todaySeconds >= 60 && !reader.learning.active(Date()) { reader.learning.markDay() }
             }
         }
-        .modifier(ReaderEvents(reader:reader, voice:voice, lensOpen:lensOpen))
+        .modifier(ReaderEvents(reader:reader, voice:voice, lensOpen:lensOpen, paperOpen:$paperOpen))
         .onChange(of: reader.position) { _, _ in reader.readLog.interact() }
         .onChange(of: expanded) { _, _ in reader.readLog.interact() }
         .onChange(of: lensOpen) { _, open in
@@ -196,6 +204,22 @@ import AVFAudio
                 reader.course.configure(demo,corpus:reader.corpus,known:known,weak:[1001,112001])
                 if let key = reader.course.revision.first { reader.course.credit(key) }
                 reader.panel = .planning
+            }
+            else if args.contains("-Direct") {
+                let heard = args.contains("-Long") ? Position(chapter:2,verse:282,index:60) : Position(chapter:67,verse:2,index:5)
+                voice.simulateTranslation(reader,at:args.contains("-Attente") ? nil : heard)
+                // La barre ouvre d’elle-même le grand texte. Le reste se choisit une fois qu’elle est en place.
+                Task {
+                    try? await Task.sleep(for:.seconds(1))
+                    if args.contains("-Replie") { sheet = nil }
+                    if args.contains("-Options") { sheet = .options }
+                }
+            }
+            else if args.contains("-Papier") { paperOpen = true }
+            else if args.contains("-Ailleurs") {
+                reader.beginVisit()
+                reader.open(18)
+                reader.endVisit()
             }
             else if args.contains("-Modes") { sheet = .modes }
             else if args.contains("-Options") { sheet = .options }
@@ -299,6 +323,7 @@ import AVFAudio
         }
         .onChange(of: reader.panel) { _, panel in
             if panel != nil {
+                paperOpen = false
                 reader.marker = nil
                 reader.markerUndo = nil
                 sheet = nil
@@ -313,6 +338,18 @@ import AVFAudio
             }
         }
         .onDisappear { reader.readLog.pause(); speaker.stop(); voice.stop(); reader.learning.flushWords() }
+        // L’écran qui s’éteint couperait le micro ou la lecture.
+        .onChange(of: voice.active || (speaker.active && !speaker.paused) || paperOpen) { _, busy in
+            UIApplication.shared.isIdleTimerDisabled = busy
+        }
+        .fullScreenCover(isPresented:$paperOpen) {
+            PaperView(reader:reader) { open in
+                paperOpen = false
+                guard open else { return }
+                lensOpen = true
+                sheet = .word
+            }
+        }
         .onChange(of: voice.active) { _, active in
             if !active { beginPending() }
         }
@@ -343,7 +380,8 @@ import AVFAudio
     private var dock: some View {
         ReaderDock(reader:reader, voice:voice, speaker:speaker, lensOpen:$lensOpen, showErrors:$showErrors, sheet:$sheet,
                    focusedWord:focusedWord, translating:translating,
-                   openHistory:{ historyChapter = reader.reading.chapter })
+                   openHistory:{ historyChapter = reader.reading.chapter },
+                   openPaper:{ paperOpen = true })
             .onChange(of:speaker.playhead) { _, head in
                 guard let head, speaker.active else { return }
                 let fallback = Position(chapter:head.chapter,verse:head.verse,index:0)
@@ -947,6 +985,7 @@ private struct ReaderEvents: ViewModifier {
     let reader: Reader
     let voice: RecitationController
     let lensOpen: Bool
+    @Binding var paperOpen: Bool
     func body(content: Content) -> some View {
         content
             .onAppear { WidgetSync.send(reader) }
@@ -954,7 +993,8 @@ private struct ReaderEvents: ViewModifier {
             .onChange(of: reader.position) { _, _ in
                 if voice.interrupted != nil && !voice.active { voice.dismissResume() }
             }
-            .onChange(of: (lensOpen || voice.state == .following)
+            // Un mot entendu chez un autre n’entre pas dans son vocabulaire.
+            .onChange(of: !voice.translating && (lensOpen || voice.state == .following)
                       ? reader.focusedWord(following:voice.state == .following) : nil) { _, word in
                 if let word, !reader.study.masked && !reader.study.exam { reader.learning.encounter([word]) }
             }
@@ -972,7 +1012,11 @@ private struct ReaderEvents: ViewModifier {
             .onOpenURL { url in
                 guard url.scheme == "lafzya", !voice.active, !reader.study.exam else { return }
                 if url.host == "reviser" { reader.panel = .program }
-                if url.host == "lecture" { reader.panel = nil }
+                if url.host == "lecture" {
+                    reader.panel = nil
+                    // Le widget montre sa propre page. Le Moushaf papier y ramène lui-même en se fermant.
+                    if paperOpen { paperOpen = false } else { reader.returnHome() }
+                }
             }
     }
 }

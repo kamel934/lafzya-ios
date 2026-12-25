@@ -5,7 +5,9 @@
 	<key>CFBundleURLTypes</key>
     <array><dict><key>CFBundleURLSchemes</key><array><string>lafzya</string></array></dict></array>
     <key>NSMicrophoneUsageDescription</key>
-	<string>Lafzya écoute ta récitation pour retrouver le verset et suivre les mots sur cet iPhone. Les extraits d’erreurs restent sur cet iPhone si tu actives leur sauvegarde.</string>
+	<string>Lafzya écoute votre récitation, ou celle que vous voulez traduire en direct, pour retrouver le verset et suivre les mots. Tout reste sur cet iPhone.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Lafzya regarde la page de votre Moushaf papier pour retrouver le mot que vous montrez. L’image reste sur cet iPhone et n’est pas enregistrée.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>fr</string>
 	<key>CFBundleDisplayName</key>

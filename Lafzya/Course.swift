@@ -2,9 +2,14 @@ import Foundation
 import Observation
 
 enum ReaderMode: String, CaseIterable {
-    case listen = "Écouter", recite = "Réciter", test = "Test"
+    case listen = "Écouter", recite = "Réciter", test = "Test", translate = "Traduire"
     var symbol: String {
-        switch self { case .listen: return "headphones"; case .recite: return "mic.fill"; case .test: return "target" }
+        switch self {
+        case .listen: return "headphones"
+        case .recite: return "mic.fill"
+        case .test: return "target"
+        case .translate: return "captions.bubble"
+        }
     }
 }
 

@@ -10,6 +10,17 @@ final class RecitationController {
     #if DEBUG && targetEnvironment(simulator)
     func simulateLock() { state = .following }
 
+    // La traduction en direct sans micro, arrêtée sur le mot demandé.
+    func simulateTranslation(_ reader: Reader, at p: Position?) {
+        translating = true
+        if let p {
+            reader.beginVisit()
+            reader.select(p)
+        }
+        heard = p
+        state = p == nil ? .searching : .following
+    }
+
     // Test de bout en bout avec le fichier du SDK, sans micro ni historique utilisateur.
     func verifyVoice(in corpus: URL) async {
         let folder = URL.documentsDirectory
@@ -80,12 +91,19 @@ final class RecitationController {
     private var clock = RecitationClock()
     private var capture: LocalMicrophone?
     @ObservationIgnored private var inactivity: Task<Void, Never>?
+    // La traduction en direct suit la voix d’un autre, jamais celle de l’utilisateur.
+    @ObservationIgnored private var trail = LiveTrail()
+    private(set) var translating = false
+    private(set) var heard: Position?
+    // Vrai après quelques secondes sans mot : le français se repose et attend la suite.
+    private(set) var quiet = false
     private(set) var interrupted: Position?
     private var interruptedDrill: Drill?
     private(set) var context = ""
 
     func interrupt(_ reader: Reader) {
         guard active && state != .stopping else { return }
+        if translating { stop(); return }
         let p = lastLocked ?? reader.position
         interrupted = p
         interruptedDrill = drill
@@ -123,7 +141,17 @@ final class RecitationController {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, let reader else { return }
-                if self.clock.expired(at: ProcessInfo.processInfo.systemUptime) {
+                let now = ProcessInfo.processInfo.systemUptime
+                if self.translating {
+                    let rest = self.clock.expired(at: now, after: 8)
+                    if self.quiet != rest { self.quiet = rest }
+                    // Une prière compte de longs silences, une salle vide n’en finit pas.
+                    guard self.clock.expired(at: now, after: 600) else { continue }
+                    self.errorMessage = "La traduction en direct s’est arrêtée après dix minutes sans récitation."
+                    self.stop()
+                    return
+                }
+                if self.clock.expired(at: now) {
                     self.interrupt(reader)
                     return
                 }
@@ -256,13 +284,7 @@ final class RecitationController {
                 }
             } catch is CancellationError {
                 // L’arrêt demandé conserve le bilan des mots déjà reconnus.
-            } catch MicrophoneFailure.denied {
-                failure = "Autorise le microphone pour Lafzya dans les réglages de l’iPhone."
-            } catch MicrophoneFailure.unavailable {
-                failure = "Le microphone est indisponible. Vérifie la source audio puis réessaie."
-            } catch {
-                failure = "Le suivi vocal est indisponible. Tu peux continuer la lecture et réessayer."
-            }
+            } catch { failure = Self.explain(error) }
             // Une seule session à la fois, y compris si l’arrêt intervient pendant la permission.
             inactivity?.cancel()
             inactivity = nil
@@ -298,11 +320,91 @@ final class RecitationController {
         }
     }
 
-    private func consume(_ event: TilawaEvent, reader: Reader, move: Bool) {
-        func locate(_ word: WordRef) -> Position? {
-            RecitationLocation(chapter: word.surah, verse: word.ayah, word: word.word)
-                .position(in: reader.corpus.mushaf)
+    private static func explain(_ error: Error) -> String {
+        switch error {
+        case MicrophoneFailure.denied: return "Autorisez le microphone pour Lafzya dans les réglages de l’iPhone."
+        case MicrophoneFailure.unavailable: return "Le microphone est indisponible. Vérifiez la source audio puis réessayez."
+        default: return "Le suivi vocal est indisponible. Vous pouvez continuer la lecture et réessayer."
         }
+    }
+
+    // Suivre un imam, une radio ou une vidéo : ni erreurs, ni bilan, ni progrès.
+    // La page accompagne la voix et sa propre lecture attend à sa place.
+    func translate(_ reader: Reader) {
+        guard worker == nil, !reader.study.exam else { return }
+        reader.clearWordSelection()
+        dismissResume()
+        drill = nil
+        lastLocked = nil
+        lastBook = nil
+        startedAt = Date()
+        finishedRange = false
+        paused = false
+        quiet = false
+        keepTail = false
+        errorMessage = nil
+        trail = LiveTrail()
+        heard = nil
+        translating = true
+        state = .preparing
+        worker = Task {
+            var mic: LocalMicrophone?
+            var session: TilawaSession?
+            var failure: String?
+            do {
+                let model = try await loadModel(at: reader.corpus.mushaf.pdf.deletingLastPathComponent())
+                try Task.checkCancellation()
+                let live = try await model.startFreeRecitation(policy: SessionPolicy(pronunciation: nil))
+                session = live
+                try Task.checkCancellation()
+                let events = live.events
+                mic = try await LocalMicrophone.open(live, capture: false)
+                capture = mic
+                startClock(reader)
+                try Task.checkCancellation()
+                state = .searching
+                for try await event in events {
+                    try Task.checkCancellation()
+                    if case .position(let point) = event { follow(point, reader: reader) }
+                    if reader.failed { break }
+                }
+            } catch is CancellationError {
+                // Arrêté par l’utilisateur ou par le silence.
+            } catch { failure = Self.explain(error) }
+            inactivity?.cancel()
+            inactivity = nil
+            reader.endVisit()
+            state = .stopping
+            if let mic { _ = try? await mic.stop() } else { _ = try? await session?.end() }
+            if !Task.isCancelled { errorMessage = failure }
+            capture = nil
+            translating = false
+            quiet = false
+            state = .off
+            worker = nil
+        }
+    }
+
+    private func follow(_ point: PositionEvent, reader: Reader) {
+        guard point.state == .locked, let word = point.observed.first?.word,
+              let next = Self.locate(word, in: reader), trail.hear(next, at: point.timeMs) else { return }
+        clock.heard(at: ProcessInfo.processInfo.systemUptime)
+        if quiet { quiet = false }
+        guard heard != next else { return }
+        // La page ne quitte sa lecture qu’au premier mot entendu.
+        if heard == nil { reader.beginVisit() }
+        reader.select(next)
+        guard reader.position == next else { return }
+        heard = next
+        state = .following
+    }
+
+    private static func locate(_ word: WordRef, in reader: Reader) -> Position? {
+        RecitationLocation(chapter: word.surah, verse: word.ayah, word: word.word).position(in: reader.corpus.mushaf)
+    }
+
+    private func consume(_ event: TilawaEvent, reader: Reader, move: Bool) {
+        func locate(_ word: WordRef) -> Position? { Self.locate(word, in: reader) }
         switch event {
         case .checker(let issue):
             if paused && issue.state.rawValue != "resolved" && issue.state.rawValue != "uncertain" { return }

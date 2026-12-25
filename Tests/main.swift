@@ -1681,10 +1681,10 @@ do {
     let phases: [ListeningState] = [.off,.preparing,.searching,.ambiguous,.following,.stopping]
     var seen = Set<String>()
     for phase in phases {
-        for bits in 0..<512 {
+        for bits in 0..<1024 {
             func on(_ i:Int) -> Bool { bits >> i & 1 == 1 }
             let now = ReaderLine.State(microphone:phase,interrupted:on(0),paused:on(1),flagged:on(2),undo:on(3),
-                                       note:on(4),masked:on(5),exam:on(6),recognized:on(7),translation:on(8),outcome:true)
+                                       note:on(4),masked:on(5),exam:on(6),recognized:on(7),translation:on(8),away:on(9),outcome:true)
             var quiet = now
             quiet.outcome = false
             for state in [now,quiet] {
@@ -1693,7 +1693,9 @@ do {
                 if state.masked || state.exam { precondition(line != .translation) }
                 if state.exam { precondition(line != .hidden && line != .alert) }
                 if phase == .off { precondition(![.pause,.preparing,.searching,.ambiguous].contains(line)) }
-                else { precondition(line != .resume && line != .outcome) }
+                else { precondition(line != .resume && line != .outcome && line != .away) }
+                // Revenir à sa lecture ne cache jamais la traduction ni un message plus pressant.
+                if line == .away { precondition((!state.translation || state.exam) && !state.outcome) }
                 if state.interrupted && phase == .off { precondition(line == .resume) }
                 if state.paused && phase != .off { precondition(line == .pause) }
                 // Un signalement ou une annulation passe devant la lecture, jamais l’inverse.
@@ -1702,13 +1704,15 @@ do {
             }
         }
     }
-    precondition(seen.count == 12)
+    precondition(seen.count == 13)
     precondition(ReaderLine(.init()) == .progress)
     precondition(ReaderLine(.init(microphone:.preparing)) == .preparing)
     precondition(ReaderLine(.init(microphone:.following,recognized:true,translation:true)) == .translation)
     precondition(ReaderLine(.init(microphone:.searching,recognized:true,translation:true)) == .translation)
     precondition(ReaderLine(.init(microphone:.following,masked:true,recognized:true)) == .hidden)
     precondition(ReaderLine(.init(outcome:true)) == .outcome)
+    precondition(ReaderLine(.init(away:true)) == .away && ReaderLine(.init(away:true,outcome:true)) == .outcome)
+    precondition(ReaderLine(.init(translation:true,away:true)) == .translation)
     precondition(ReadingLog.minutes(0) == "0\u{00A0}min" && ReadingLog.minutes(59) == "0\u{00A0}min")
     precondition(ReadingLog.minutes(12*60+40) == "12\u{00A0}min" && ReadingLog.minutes(-5) == "0\u{00A0}min")
     precondition(ReadingLog.minutes(3600+5*60) == "1\u{00A0}h\u{00A0}05" && ReadingLog.minutes(11*3600+59*60) == "11\u{00A0}h\u{00A0}59")
@@ -1941,4 +1945,195 @@ do {
     r.step(-1)
     precondition(r.focusedWord(following:false) == nil)
     print("OK — mots choisis, retirés, repris, et passage d’un mot à l’autre.")
+}
+
+do {
+    // Traduction en direct : la suite du passage est suivie aussitôt, un mot isolé ailleurs ne déplace rien.
+    func at(_ c:Int,_ v:Int,_ w:Int) -> Position { Position(chapter:c,verse:v,index:w - 1) }
+    var trail = LiveTrail()
+    precondition(trail.place == nil && trail.hear(at(1,1,2),at:5_000) && trail.place == at(1,1,2))
+    precondition(trail.hear(at(1,2,1),at:9_000) && trail.hear(at(1,2,3),at:10_000))
+    precondition(!trail.hear(at(36,1,1),at:11_000) && trail.place == at(1,2,3))
+    precondition(trail.hear(at(1,3,1),at:12_000) && !trail.hear(at(36,1,1),at:13_000))
+    precondition(trail.hear(at(36,2,1),at:14_000) && trail.place == at(36,2,1))
+    precondition(!trail.hear(at(2,5,1),at:15_000) && !trail.hear(at(7,9,1),at:15_500) && trail.place == at(36,2,1))
+    // Un verset repris depuis le début se confirme au deuxième mot.
+    precondition(trail.hear(at(36,3,2),at:16_000) && !trail.hear(at(36,3,1),at:17_000) && trail.hear(at(36,3,2),at:18_000))
+    // Après huit secondes sans mot, quatre mots de suite sont nécessaires.
+    precondition(trail.hear(at(36,3,3),at:25_900))
+    precondition(!trail.hear(at(36,4,1),at:34_000) && !trail.hear(at(36,4,2),at:34_500) && !trail.hear(at(36,4,3),at:35_000))
+    precondition(trail.place == at(36,3,3) && trail.hear(at(36,4,4),at:35_500) && trail.hear(at(36,5,1),at:36_000))
+    // La basmala ouvre presque toutes les sourates : elle ne ramène pas à la première page.
+    precondition(!trail.hear(at(1,1,1),at:37_000) && !trail.hear(at(1,1,2),at:37_500) && !trail.hear(at(1,1,4),at:38_000))
+    precondition(!trail.hear(at(1,2,1),at:39_000) && trail.hear(at(1,2,2),at:39_500) && trail.hear(at(1,1,1),at:40_000) == false)
+    precondition(trail.place == at(1,2,2) && trail.hear(at(1,1,2),at:40_500))
+    // Le dernier mot redonné dans un silence ne compte pas comme une récitation.
+    precondition(!trail.hear(at(1,1,2),at:47_000) && !trail.hear(at(1,1,2),at:55_000) && trail.place == at(1,1,2))
+    precondition(!trail.hear(at(1,1,3),at:55_500) && !trail.hear(at(1,1,4),at:56_000) && !trail.hear(at(1,2,1),at:56_500))
+    precondition(trail.hear(at(1,2,2),at:57_000))
+    var clock = RecitationClock()
+    clock.heard(at:100)
+    precondition(!clock.expired(at:107.9,after:8) && clock.expired(at:108,after:8) && !clock.expired(at:129.9) && clock.expired(at:130))
+
+    // Toute la phrase française est couverte, dans l’ordre, sans trou ni morceau vide.
+    var pieces = 0
+    for chapter in 1...114 {
+        let book = try corpus.read(chapter)
+        for verse in book.verses {
+            let parts = corpus.frenchParts(of:verse,in:chapter)
+            var end = 0
+            for (i,part) in parts.enumerated() {
+                precondition(part.range.location == end && part.range.length > 0 && verse.words.indices.contains(part.index))
+                precondition(i == 0 || parts[i-1].index != part.index)
+                end += part.range.length
+            }
+            precondition(end == verse.meaning.utf16.count)
+            for w in verse.words.indices {
+                guard let own = corpus.frenchRange(at:Position(chapter:chapter,verse:verse.id,index:w),in:verse) else { continue }
+                // Un mot récité allume toujours sa propre traduction.
+                for part in parts where part.range.location < NSMaxRange(own) && NSMaxRange(part.range) > own.location {
+                    precondition(part.index <= w)
+                }
+            }
+            pieces += parts.count
+        }
+    }
+    print("OK — traduction en direct, suite, sauts, silences, basmala et \(pieces) morceaux de français")
+}
+
+do {
+    // Suivre une autre voix ou un Moushaf papier ne perd jamais sa propre lecture.
+    let name = "Lafzya-Visite-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName:name)!
+    defer { defaults.removePersistentDomain(forName:name) }
+    let r = try Reader(corpus:corpus,defaults:defaults)
+    let mine = Position(chapter:18,verse:10,index:2), heard = Position(chapter:67,verse:2,index:0)
+    r.open(18,at:mine)
+    precondition(r.home == nil && r.homePage == r.page)
+    r.beginVisit()
+    r.select(heard,focusWord:true)
+    precondition(r.position == heard && r.focusedWord(following:false) == heard)
+    precondition(r.home == mine && r.homePage == corpus.mushaf.page(of:mine) && r.homePage != r.page && r.recent.first == mine)
+    // L’app fermée pendant la visite rouvre sur la lecture.
+    let reopened = try Reader(corpus:corpus,defaults:defaults)
+    precondition(reopened.position == mine && reopened.home == nil)
+    r.endVisit()
+    r.beginVisit()
+    r.select(Position(chapter:36,verse:1,index:0))
+    precondition(r.home == mine)
+    r.panel = .home
+    r.returnHome()
+    precondition(r.position == mine && r.home == nil && r.homePage == r.page && r.panel == .home)
+    r.panel = nil
+    r.returnHome()
+    precondition(r.position == mine)
+    // Toucher un mot de la page visitée n’engage à rien : on peut toujours revenir.
+    r.beginVisit()
+    r.select(Position(chapter:67,verse:3,index:1))
+    r.endVisit()
+    r.select(heard,focusWord:true)
+    precondition(r.home == mine && r.position == heard && r.focusedWord(following:false) == heard)
+    let waiting = try Reader(corpus:corpus,defaults:defaults)
+    precondition(waiting.position == mine)
+    // Rester sur la page visitée en fait sa lecture. La précédente reste dans les récentes.
+    r.stayHere()
+    precondition(r.home == nil && r.position == heard && Array(r.recent.prefix(2)) == [heard,mine])
+    let adopted = try Reader(corpus:corpus,defaults:defaults)
+    precondition(adopted.position == heard && adopted.recent[1] == mine)
+    // Tourner la page après une visite aussi.
+    r.beginVisit()
+    r.select(mine)
+    r.endVisit()
+    precondition(r.homePage != r.page)
+    r.goToPage(r.page + 1)
+    precondition(r.home == nil && r.homePage == r.page && r.position.chapter == 18 && r.recent[1] == heard)
+    precondition(r.recent.filter { $0.chapter == 18 }.count == 1)
+    // Un test parcourt d’autres pages : la visite en cours et la lecture se retrouvent ensuite, sans trace.
+    r.beginVisit()
+    r.select(heard)
+    r.endVisit()
+    let kept = r.home, before = r.recent
+    r.beginVisit()
+    r.selectInPanel(Position(chapter:111,verse:1,index:0))
+    r.selectInPanel(Position(chapter:2,verse:5,index:0))
+    r.selectInPanel(heard)
+    r.endVisit()
+    precondition(kept != nil && r.home == kept && r.position == heard && r.recent == before)
+    r.returnHome()
+    // Sans visite en cours, le test rend simplement la lecture.
+    let start = r.position
+    r.beginVisit()
+    r.selectInPanel(heard)
+    r.selectInPanel(start)
+    r.endVisit()
+    precondition(r.home == nil && r.position == start && r.recent == before)
+    // Une visite restée sur la même page n’a rien à rendre.
+    let spot = r.position, near = corpus.mushaf.pages[r.page-1].last!.position
+    r.beginVisit()
+    r.select(near)
+    precondition(r.home == spot && near != spot)
+    r.endVisit()
+    precondition(r.home == nil && r.position == near)
+    print("OK — lecture gardée pendant une visite, retour, page adoptée et sourates récentes")
+}
+
+do {
+    // Moushaf papier : deux photos simulées d’une édition qui n’est pas celle de l’app.
+    let folder = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
+    let index = try PageIndex(Data(contentsOf:folder.appendingPathComponent("empreintes.bin"),options:.mappedIfSafe))
+    precondition(index.sheets == 3 * 604 && (0..<index.sheets).allSatisfy { index.points(of:$0).count >= 40 })
+    precondition((try? PageIndex(Data(repeating:7,count:4096))) == nil)
+    func photo(_ name:String) throws -> InkMap {
+        let file = try Data(contentsOf:URL(fileURLWithPath:"Tests/Papier/\(name).pgm"))
+        return InkReader.read(GrayImage(width:540,height:960,pixels:[UInt8](file.suffix(540 * 960))),count:1000,levels:5)
+    }
+    let layout = try Mushaf.regions(of:.madani1405,in:folder)
+    precondition(layout.count == 604)
+    let right = try photo("page-387"), open = try photo("pages-387-388")
+    var tracker = PageTracker(index)
+    let blank = InkReader.read(GrayImage(width:540,height:960,pixels:[UInt8](repeating:140,count:540 * 960)),count:1000,levels:5)
+    precondition(blank.points.isEmpty && tracker.look(blank,at:Spot(270,480)) == nil && tracker.sheet == nil)
+    let first = Spot(238,185.2), second = Spot(169.8,225.5)
+    func look(_ map:InkMap,_ p:Spot) -> PaperLook? {
+        tracker.look(map,at:p).map { sight in
+            precondition(Edition.allCases[sight.edition] == .madani1405)
+            return PaperLook(sight:sight,regions:layout[sight.page - 1])
+        }
+    }
+    let one = look(right,first)!, word = layout[386][32].position
+    precondition(one.page == 387 && one.word(at:first) == word && one.outline(of:word).count == 10)
+    precondition(one.word(at:Spot(20,940)) == nil && one.outline(of:.start).isEmpty)
+    // Le contour du mot entoure bien son centre sur la photo.
+    let ring = one.outline(of:word), middle = ring.reduce(Spot(),+) / Double(ring.count) - Spot(243.7,172.5)
+    precondition(middle.square < 25)
+    // Livre ouvert : le doigt passe sur la page de gauche, puis revient, sans parcourir tout le Moushaf.
+    let two = look(open,second)!
+    precondition(two.page == 388 && two.word(at:second) == layout[387][36].position)
+    precondition(look(right,first)?.page == 387)
+    for _ in 0..<3 { precondition(tracker.look(blank,at:first) == nil && tracker.sheet != nil) }
+    precondition(tracker.look(blank,at:first) == nil && tracker.sheet == nil)
+
+    // Un mot compte quand il reste montré. Retirer le doigt permet de montrer de nouveau le même.
+    var hand = Pointing<Position>()
+    precondition(hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == word && hand.see(word) == nil)
+    precondition(hand.see(.start) == nil && hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == nil)
+    precondition(hand.see(nil) == nil && hand.see(nil) == nil && hand.see(nil) == nil)
+    precondition(hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == word)
+    precondition((0..<3).map { _ in hand.see(.start) } == [nil,nil,.start])
+    // Index tendu, replié, ou à peine visible.
+    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(100,140),knuckle:Spot(100,190)) == Spot(100,86))
+    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(140,100),knuckle:Spot(100,110)) == nil)
+    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(100,108),knuckle:Spot(100,118)) == nil)
+    // De l’image à l’écran et retour, sur un petit et un grand iPhone.
+    for size in [CGSize(width:375,height:343),CGSize(width:402,height:550),CGSize(width:440,height:632)] {
+        let frame = PaperFrame(size:size)
+        let center = frame.onScreen(Spot(270,480))
+        precondition(abs(center.x - size.width / 2) < 0.001 && abs(center.y - size.height / 2) < 0.001)
+        let back = frame.onImage(frame.onScreen(first)) - first
+        precondition(back.square < 1e-9 && frame.shows(Spot(270,480)) && !frame.shows(Spot(270,4)))
+    }
+    // Réduire l’image de moitié ignore le reste de chaque ligne.
+    let grid: [UInt8] = [10,20,30,40,99, 30,40,50,60,99, 0,0,255,255,99, 0,1,255,255,99]
+    precondition(GrayImage(halving:grid,width:4,height:4,stride:5).pixels == [25,45,0,255])
+    print("OK — Moushaf papier, \(index.count) empreintes, page, mot, livre ouvert, doigt et cadrage")
 }
