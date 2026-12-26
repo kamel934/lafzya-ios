@@ -2137,6 +2137,59 @@ do {
     precondition(holding.read(hand,warm).word == chosen && (0..<5).allSatisfy { _ in holding.read(hand,warm).word == nil })
     precondition((0..<3).allSatisfy { _ in holding.read(hand,gray).word == nil })
     precondition((0..<3).map { _ in holding.read(hand,warm).word } == [nil,nil,layout[387][64].position])
+    // Un doigt peint sur une photo : des taches unies et arrondies, sans lettres, plus ou moins rouges.
+    typealias Blob = (x:Double,y:Double,wide:Double,tall:Double,rise:UInt8)
+    func painted(_ paper:GrayImage,_ blobs:Blob...) -> (light:GrayImage,tint:Tint) {
+        var light = paper, tones = [UInt8](repeating:128,count:960 * 1080)
+        for b in blobs {
+            for i in light.pixels.indices {
+                let across = (Double(i % 540) - b.x) / b.wide, along = (Double(i / 540) - b.y) / b.tall
+                if across * across + along * along < 1 { light.pixels[i] = 150; tones[i / 540 * 1080 + i % 540 * 2 + 1] = 128 + b.rise }
+            }
+        }
+        return (light,Tint(light:light,color:tones,stride:1080))
+    }
+    // La page de gauche seule, tenue par un pouce qui mord sur la dernière ligne.
+    var alone = open
+    for i in alone.pixels.indices where i % 540 > 300 { alone.pixels[i] = 60 }
+    let thumb = painted(alone,(120,800,34,90,27))
+    var pointer = PaperReader(index) { prints[$0] }
+    let bitten = (0..<4).map { _ in pointer.read(thumb.light,thumb.tint) }
+    precondition(bitten.allSatisfy { $0.looks.map(\.page) == [388] } && bitten.filter { $0.word != nil }.count == 1 && bitten[2].word != nil)
+    // Après un mot touché à l’écran, le pouce déjà là quand la page suivante apparaît ne montre rien. Retiré puis reposé, il compte.
+    var keeper = PaperReader(index) { prints[$0] }
+    keeper.touch(first)
+    precondition(keeper.read(right,gray).word == word && keeper.read(blank,gray).looks.isEmpty)
+    precondition((0..<5).allSatisfy { _ in keeper.read(thumb.light,thumb.tint).word == nil })
+    precondition((0..<3).allSatisfy { _ in keeper.read(alone,gray).word == nil })
+    precondition((0..<3).map { _ in keeper.read(thumb.light,thumb.tint).word } == [nil,nil,bitten[2].word])
+    // Un doigt très pâle posé dans la marge ne cache aucune lettre : il n’est reconnu qu’après avoir été vu sur le texte.
+    let pale = painted(right,(300,760,36,200,7)), margin = painted(right,(300,832,36,90,7))
+    var shy = PaperReader(index) { prints[$0] }
+    precondition((0..<4).allSatisfy { _ in shy.read(margin.light,margin.tint).word == nil })
+    precondition((0..<3).compactMap { _ in shy.read(pale.light,pale.tint).word }.count == 1)
+    let low = (0..<3).compactMap { _ in shy.read(margin.light,margin.tint).word }
+    precondition(low.count == 1 && prints[2 * 604 + 386]!.words.suffix(9).contains(low[0]))
+    // Posé sous la dernière ligne, un doigt la montre. L’ongle est presque aussi pâle que le papier : la peau, plus bas, le fait reconnaître.
+    // Encore plus bas, le doigt tient seulement le livre.
+    let nail = painted(right,(300,832,36,90,27),(300,770,28,28,10)), lower = painted(right,(300,856,36,90,27))
+    for (shot,words) in [(nail,low),(lower,[])] {
+        var fresh = PaperReader(index) { prints[$0] }
+        precondition((0..<4).compactMap { _ in fresh.read(shot.light,shot.tint).word } == words)
+    }
+    // Un doigt qui tremble entre deux mots garde celui qu’il vient de montrer.
+    let steady = one.looks[0], row = (0..<40).map { step -> (shot:(light:GrayImage,tint:Tint),finger:Finger) in
+        let shot = painted(right,(250 + Double(step),700,30,160,27))
+        return (shot,Finger(PaperShot(shot.light),shot.tint,on:steady)!)
+    }
+    let pairs = row.indices.flatMap { a in row.indices.map { (a,$0) } }.filter { a, b in
+        let from = steady.printed.word(at:row[a].finger.aim), gap = row[a].finger.tip - row[b].finger.tip
+        return gap.square < 100 && from != nil && steady.printed.word(at:row[b].finger.aim,keeping:from) != from
+    }
+    precondition(!pairs.isEmpty)
+    var calm = PaperReader(index) { prints[$0] }
+    precondition((0..<3).map { _ in calm.read(row[pairs[0].0].shot.light,row[pairs[0].0].shot.tint).word }.last! != nil)
+    precondition((0..<4).allSatisfy { _ in calm.read(row[pairs[0].1].shot.light,row[pairs[0].1].shot.tint).word == nil })
     // Hors de la partie visible à l’écran, il ne montre rien. Sans couleur non plus.
     for (tint,seen) in [(warm,false),(gray,true)] {
         var other = PaperReader(index) { prints[$0] }
