@@ -2163,6 +2163,12 @@ do {
     precondition((0..<5).allSatisfy { _ in keeper.read(thumb.light,thumb.tint).word == nil })
     precondition((0..<3).allSatisfy { _ in keeper.read(alone,gray).word == nil })
     precondition((0..<3).map { _ in keeper.read(thumb.light,thumb.tint).word } == [nil,nil,bitten[2].word])
+    // Un doigt qui entre loin dans la nouvelle page, lui, montre un mot.
+    let entering = painted(alone,(120,760,34,200,27))
+    var turner = PaperReader(index) { prints[$0] }
+    turner.touch(first)
+    precondition(turner.read(right,gray).word == word && turner.read(blank,gray).looks.isEmpty)
+    precondition((0..<4).compactMap { _ in turner.read(entering.light,entering.tint).word }.count == 1)
     // Un doigt très pâle posé dans la marge ne cache aucune lettre : il n’est reconnu qu’après avoir été vu sur le texte.
     let pale = painted(right,(300,760,36,200,7)), margin = painted(right,(300,832,36,90,7))
     var shy = PaperReader(index) { prints[$0] }
