@@ -1,14 +1,13 @@
 import AVFoundation
 import SwiftUI
-import Vision
 
 // Le Moushaf papier vu par l’appareil photo. Chaque image sert à retrouver la page et le mot montré,
 // puis disparaît : rien n’est gardé, rien n’est envoyé.
 @MainActor @Observable final class PaperCamera {
     enum Status { case starting, ready, denied, unavailable }
     private(set) var status = Status.starting
-    // Ce que l’image montre en ce moment, plusieurs fois par seconde.
-    private(set) var look: PaperLook?
+    // Les pages que l’image montre en ce moment, plusieurs fois par seconde.
+    private var looks: [PaperLook] = []
     private(set) var page: Int?
     // Vrai quand aucune page n’est reconnue depuis un moment.
     private(set) var lost = false
@@ -24,8 +23,8 @@ import Vision
     func start(_ corpus: Corpus) async {
         let directory = corpus.mushaf.pdf.deletingLastPathComponent()
         seen = ProcessInfo.processInfo.systemUptime
-        eye.report = { [weak self] look, word in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(look, word) } }
+        eye.report = { [weak self] looks, word in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(looks, word) } }
         }
         #if DEBUG && targetEnvironment(simulator)
         await demo(corpus, directory)
@@ -50,29 +49,37 @@ import Vision
     func fit(_ frame: PaperFrame) { eye.fit(frame) }
     // Toucher un mot sur l’image vaut un doigt posé sur le papier.
     func touch(_ p: Spot) { eye.touch(p) }
+    func outline(of p: Position) -> [Spot] { looks.lazy.map { $0.outline(of: p) }.first { !$0.isEmpty } ?? [] }
 
-    private func show(_ now: PaperLook?, _ word: Position?) {
-        look = now
+    private func show(_ now: [PaperLook], _ word: Position?) {
         let time = ProcessInfo.processInfo.systemUptime
-        if let now {
-            seen = time
-            if page != now.page { page = now.page }
-            if lost { lost = false }
-        } else {
+        if now.isEmpty {
+            // Une seule image floue ne fait pas clignoter le surlignage.
+            if !looks.isEmpty && time - seen > 0.4 { looks = [] }
             if page != nil && time - seen > 2 { page = nil }
             if !lost && time - seen > 10 { lost = true }
+        } else {
+            looks = now
+            seen = time
+            // D’un livre ouvert, la page au milieu de l’image.
+            let middle = Spot(Double(PaperFrame.image.width), Double(PaperFrame.image.height)) / 2
+            let front = (now.first { $0.sight.holds(middle) } ?? now[0]).page
+            if page != front { page = front }
+            if lost { lost = false }
         }
         if let word { choose(word) }
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    // Le simulateur n’a pas d’appareil photo : une page imprimée, posée de travers, passe par la même analyse.
+    // Le simulateur n’a pas d’appareil photo : une page imprimée posée de travers et un doigt dessiné passent par la même analyse.
     private func demo(_ corpus: Corpus, _ directory: URL) async {
         let turn = 0.045, zoom = 1.92, center = CGPoint(x: 556, y: 905)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let size = CGSize(width: 1080, height: 1920)
+        let word = Position(chapter: 67, verse: 2, index: 5)
+        let frame = corpus.mushaf.pages[561].first { $0.position == word }?.rect(page: 562) ?? .zero
         let image = UIGraphicsImageRenderer(size: size, format: format).image { canvas in
             let pen = canvas.cgContext
             UIColor(white: 0.36, alpha: 1).setFill()
@@ -86,14 +93,38 @@ import Vision
             pen.scaleBy(x: 1, y: -1)
             pen.setBlendMode(.multiply)
             if let page = CGPDFDocument(corpus.mushaf.pdf as CFURL)?.page(at: 562) { pen.drawPDFPage(page) }
+            if !ProcessInfo.processInfo.arguments.contains("-SansMot") {
+                // Dans le repère du PDF, qui monte : le doigt touche la page juste sous le mot et vient d’en bas à droite.
+                pen.setBlendMode(.normal)
+                pen.translateBy(x: frame.midX, y: Mushaf.size.height - frame.midY - 27)
+                pen.rotate(by: 0.42)
+                Self.finger(pen)
+            }
         }
         photo = image
-        let word = Position(chapter: 67, verse: 2, index: 5)
-        let frame = corpus.mushaf.pages[561].first { $0.position == word }?.rect(page: 562) ?? .zero
-        let x = Double(frame.midX - Mushaf.size.width / 2) * zoom, y = Double(frame.midY - Mushaf.size.height / 2) * zoom
-        let spot = Spot(Double(center.x) + x * cos(turn) - y * sin(turn), Double(center.y) + x * sin(turn) + y * cos(turn)) / 2
         status = await eye.play(image, directory) ? .ready : .unavailable
-        if !ProcessInfo.processInfo.arguments.contains("-SansMot") { eye.touch(spot) }
+    }
+
+    private static func finger(_ pen: CGContext) {
+        func fill(_ box: CGRect, _ corner: CGFloat, _ colors: [CGColor]) {
+            pen.saveGState()
+            pen.addPath(CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil))
+            pen.clip()
+            if let shade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: nil) {
+                pen.drawLinearGradient(shade, start: CGPoint(x: box.minX, y: 0), end: CGPoint(x: box.maxX, y: 0), options: [])
+            }
+            pen.restoreGState()
+        }
+        let body = CGRect(x: -29, y: -900, width: 58, height: 900)
+        pen.saveGState()
+        pen.setShadow(offset: CGSize(width: 10, height: 12), blur: 22, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+        UIColor(red: 0.72, green: 0.51, blue: 0.39, alpha: 1).setFill()
+        pen.addPath(CGPath(roundedRect: body, cornerWidth: 29, cornerHeight: 29, transform: nil))
+        pen.fillPath()
+        pen.restoreGState()
+        let edge = UIColor(red: 0.66, green: 0.45, blue: 0.34, alpha: 1).cgColor, heart = UIColor(red: 0.86, green: 0.66, blue: 0.53, alpha: 1).cgColor
+        fill(body, 29, [edge, heart, heart, edge])
+        fill(CGRect(x: -17, y: -52, width: 34, height: 44), 15, [heart, UIColor(red: 0.95, green: 0.80, blue: 0.73, alpha: 1).cgColor, heart])
     }
     #endif
 }
@@ -101,22 +132,12 @@ import Vision
 // Travaille sur sa propre file, image après image. Une image en retard est abandonnée.
 private final class PaperEye: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let session = AVCaptureSession()
-    var report: (PaperLook?, Position?) -> Void = { _, _ in }
+    var report: ([PaperLook], Position?) -> Void = { _, _ in }
     private let queue = DispatchQueue(label: "Lafzya.papier", qos: .userInitiated)
-    private var directory: URL?
-    private var tracker: PageTracker?
-    private var layouts: [Edition: [[WordRegion]]] = [:]
+    private var reader: PaperReader?
     private var frame: PaperFrame?
-    private var target = Spot(270, 480)
-    private var pointing = Pointing<Position>()
-    private var touched: (spot: Spot, tries: Int)?
     private var next = 0.0
     private var closed = false
-    private let hands: VNDetectHumanHandPoseRequest = {
-        let request = VNDetectHumanHandPoseRequest()
-        request.maximumHandCount = 2
-        return request
-    }()
 
     func open(_ directory: URL) async -> Bool {
         await withCheckedContinuation { done in
@@ -133,14 +154,14 @@ private final class PaperEye: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     func close() {
         queue.async {
             self.closed = true
-            self.tracker = nil
+            self.reader = nil
             NotificationCenter.default.removeObserver(self)
             if self.session.isRunning { self.session.stopRunning() }
         }
     }
 
     func fit(_ frame: PaperFrame) { queue.async { self.frame = frame } }
-    func touch(_ p: Spot) { queue.async { self.touched = (p, 12) } }
+    func touch(_ p: Spot) { queue.async { self.reader?.touch(p) } }
 
     // iOS peut couper l’appareil photo, par exemple quand ses services redémarrent.
     @objc private func recover(_ event: Notification) {
@@ -148,10 +169,9 @@ private final class PaperEye: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
 
     private func load(_ directory: URL) -> Bool {
-        self.directory = directory
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("empreintes.bin"), options: .mappedIfSafe),
-              let index = try? PageIndex(data) else { return false }
-        tracker = PageTracker(index)
+              let index = try? PageIndex(data), let prints = PagePrints(directory) else { return false }
+        reader = PaperReader(index) { prints.page($0) }
         return true
     }
 
@@ -163,6 +183,8 @@ private final class PaperEye: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         session.beginConfiguration()
+        // Des couleurs ordinaires, les mêmes sur tous les iPhone : le doigt se reconnaît à sa teinte.
+        session.automaticallyConfiguresCaptureDeviceForWideColor = false
         let fits = session.canSetSessionPreset(.hd1920x1080) && session.canAddInput(input)
         if fits {
             session.sessionPreset = .hd1920x1080
@@ -186,82 +208,66 @@ private final class PaperEye: NSObject, AVCaptureVideoDataOutputSampleBufferDele
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-        guard now >= next, tracker != nil, let image = CMSampleBufferGetImageBuffer(sample), let gray = GrayImage(image) else { return }
-        // Tant qu’aucune page n’est trouvée, tout le Moushaf est parcouru : trois fois par seconde suffisent.
-        let known = read(gray, finger: tracker?.sheet == nil ? nil : finger(in: image))
-        next = now + (known ? 0.08 : 0.3)
+        guard now >= next, reader != nil, let image = CMSampleBufferGetImageBuffer(sample), let (light, tint) = Self.planes(image) else { return }
+        // Tant qu’aucune page n’est trouvée, tout le Moushaf est parcouru : l’iPhone souffle entre deux recherches.
+        let start = ProcessInfo.processInfo.systemUptime, known = read(light, tint)
+        next = known ? now + 0.08 : now + ProcessInfo.processInfo.systemUptime - start + 0.3
     }
 
-    private func read(_ gray: GrayImage, finger: Spot?) -> Bool {
-        let finger = finger.flatMap { frame?.shows($0) == false ? nil : $0 }
-        if let aim = touched?.spot ?? finger { target = aim }
-        let map = InkReader.read(gray, count: 1000, levels: 5)
-        var look: PaperLook?
-        if let sight = tracker?.look(map, at: target), let words = words(of: sight) { look = PaperLook(sight: sight, regions: words) }
-        var word = pointing.see(finger.flatMap { look?.word(at: $0) })
-        if let touch = touched {
-            word = look?.word(at: touch.spot) ?? word
-            touched = word != nil || touch.tries == 0 ? nil : (touch.spot, touch.tries - 1)
-        }
-        report(look, word)
-        return look != nil
+    private func read(_ light: GrayImage, _ tint: Tint) -> Bool {
+        let frame = frame
+        guard let (looks, word) = reader?.read(light, tint, shows: { frame?.shows($0) ?? true }) else { return false }
+        report(looks, word)
+        return !looks.isEmpty
     }
 
-    // L’édition imprimée n’est pas forcément celle choisie dans l’app. Chacune se lit une fois.
-    private func words(of sight: PageSight) -> [WordRegion]? {
-        let edition = Edition.allCases[sight.edition]
-        if layouts[edition] == nil, let directory { layouts[edition] = try? Mushaf.regions(of: edition, in: directory) }
-        return layouts[edition]?[sight.page - 1]
-    }
-
-    // L’index tendu, dessous ou à côté du mot. Une main qui tient le livre ne montre rien.
-    private func finger(in image: CVPixelBuffer) -> Spot? {
-        try? VNImageRequestHandler(cvPixelBuffer: image, orientation: .up).perform([hands])
-        let size = PaperFrame.image
-        func spot(_ p: VNRecognizedPoint) -> Spot { Spot(Double(p.location.x * size.width), Double((1 - p.location.y) * size.height)) }
-        let aims = (hands.results ?? []).compactMap { hand -> (sure: Float, aim: Spot)? in
-            guard let points = try? hand.recognizedPoints(.indexFinger),
-                  let tip = points[.indexTip], let joint = points[.indexDIP], let knuckle = points[.indexPIP],
-                  min(tip.confidence, joint.confidence) > 0.4, knuckle.confidence > 0.3,
-                  let aim = Finger.aim(tip: spot(tip), joint: spot(joint), knuckle: spot(knuckle)) else { return nil }
-            return (tip.confidence, aim)
-        }
-        return aims.max { $0.sure < $1.sure }?.aim
+    // La clarté de l’image, réduite de moitié, et ses couleurs, que la vidéo range déjà à cette taille.
+    private static func planes(_ image: CVPixelBuffer) -> (light: GrayImage, tint: Tint)? {
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let light = CVPixelBufferGetBaseAddressOfPlane(image, 0), let color = CVPixelBufferGetBaseAddressOfPlane(image, 1) else { return nil }
+        let gray = GrayImage(halving: light.assumingMemoryBound(to: UInt8.self), width: CVPixelBufferGetWidthOfPlane(image, 0),
+                             height: CVPixelBufferGetHeightOfPlane(image, 0), stride: CVPixelBufferGetBytesPerRowOfPlane(image, 0))
+        guard gray.width == Int(PaperFrame.image.width), gray.height == Int(PaperFrame.image.height),
+              CVPixelBufferGetWidthOfPlane(image, 1) == gray.width, CVPixelBufferGetHeightOfPlane(image, 1) == gray.height else { return nil }
+        return (gray, Tint(light: gray, color: color.assumingMemoryBound(to: UInt8.self), stride: CVPixelBufferGetBytesPerRowOfPlane(image, 1)))
     }
 
     #if DEBUG && targetEnvironment(simulator)
     func play(_ photo: UIImage, _ directory: URL) async -> Bool {
-        let size = PaperFrame.image
-        let width = Int(size.width), height = Int(size.height)
-        guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
-              let picture = photo.cgImage else { return false }
-        canvas.draw(picture, in: CGRect(origin: .zero, size: size))
-        guard let light = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return false }
-        let image = GrayImage(width: width, height: height, pixels: Array(UnsafeBufferPointer(start: light, count: width * height)))
+        guard let (light, tint) = Self.planes(photo) else { return false }
         let ready = await withCheckedContinuation { done in queue.async { done.resume(returning: self.load(directory)) } }
         @Sendable func again() {
             queue.asyncAfter(deadline: .now() + 0.2) {
                 guard !self.closed else { return }
-                _ = self.read(image, finger: nil)
+                _ = self.read(light, tint)
                 again()
             }
         }
         if ready { again() }
         return ready
     }
-    #endif
-}
 
-private extension GrayImage {
-    init?(_ image: CVPixelBuffer) {
-        CVPixelBufferLockBaseAddress(image, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-        guard let light = CVPixelBufferGetBaseAddressOfPlane(image, 0) else { return nil }
-        self.init(halving: light.assumingMemoryBound(to: UInt8.self), width: CVPixelBufferGetWidthOfPlane(image, 0),
-                  height: CVPixelBufferGetHeightOfPlane(image, 0), stride: CVPixelBufferGetBytesPerRowOfPlane(image, 0))
-        guard width == Int(PaperFrame.image.width), height == Int(PaperFrame.image.height) else { return nil }
+    // La clarté et les couleurs d’une image dessinée, rangées comme celles de la vidéo.
+    private static func planes(_ photo: UIImage) -> (light: GrayImage, tint: Tint)? {
+        let size = PaperFrame.image, width = Int(size.width), height = Int(size.height)
+        guard let picture = photo.cgImage,
+              let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        canvas.draw(picture, in: CGRect(origin: .zero, size: size))
+        guard let dots = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var light: [UInt8] = [], color: [UInt8] = []
+        for i in 0..<(width * height) {
+            let red = Float(dots[4 * i]), green = Float(dots[4 * i + 1]), blue = Float(dots[4 * i + 2])
+            let y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            light.append(UInt8(y))
+            color.append(UInt8(128 + (blue - y) / 1.8556))
+            color.append(UInt8(128 + (red - y) / 1.5748))
+        }
+        let gray = GrayImage(width: width, height: height, pixels: light)
+        return (gray, Tint(light: gray, color: color, stride: 2 * width))
     }
+    #endif
 }
 
 // L’image en direct, avec le mot surligné par-dessus.

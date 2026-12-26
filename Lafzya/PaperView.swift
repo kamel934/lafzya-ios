@@ -83,7 +83,7 @@ struct PaperView: View {
         case .unavailable: return ("Appareil photo indisponible","Fermez les autres apps qui l’utilisent, puis rouvrez cet écran.")
         case .starting, .ready:
             if camera.lost { return ("Page non reconnue","Lafzya connaît les Moushafs de Médine de 604 pages. Montrez la page entière, bien éclairée.") }
-            return ("Montrez un mot du doigt","Tenez l’iPhone à plat au-dessus de la page. Vous pouvez aussi toucher le mot à l’écran.")
+            return ("Montrez un mot du doigt","Posez le doigt juste sous le mot, l’iPhone à plat au-dessus de la page. Vous pouvez aussi toucher le mot à l’écran.")
         }
     }
 
@@ -149,7 +149,7 @@ private struct PaperPicture: View {
 
     var body: some View {
         let frame = PaperFrame(size:size)
-        PaperImage(camera:camera,outline:marked ? (camera.look?.outline(of:reader.position) ?? []).map(frame.onScreen) : [])
+        PaperImage(camera:camera,outline:marked ? camera.outline(of:reader.position).map(frame.onScreen) : [])
             .frame(width:size.width,height:size.height)
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace:.local) { camera.touch(frame.onImage($0)) }

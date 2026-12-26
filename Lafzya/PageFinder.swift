@@ -74,6 +74,87 @@ struct GrayImage {
         return GrayImage(width: w, height: h, pixels: result)
     }
 
+    // Le papier ramené au blanc : l’ombre d’une main ou du téléphone ne doit cacher aucune lettre.
+    func evened() -> GrayImage {
+        let side = 16, w = width, h = height, columns = (w + side - 1) / side, rows = (h + side - 1) / side
+        // La clarté du papier dans chaque case : la moyenne des points plus clairs que la moyenne.
+        var paper = [Float](repeating: 0, count: columns * rows)
+        pixels.withUnsafeBufferPointer { px in
+            for r in 0..<rows {
+                for c in 0..<columns {
+                    let xs = c * side..<min(w, (c + 1) * side), ys = r * side..<min(h, (r + 1) * side)
+                    var all = 0, sum = 0, count = 0
+                    for y in ys { for x in xs { all &+= Int(px[y * w + x]) } }
+                    let mean = all / (xs.count * ys.count)
+                    for y in ys { for x in xs where Int(px[y * w + x]) >= mean { sum &+= Int(px[y * w + x]); count &+= 1 } }
+                    paper[r * columns + c] = Float(sum) / Float(count)
+                }
+            }
+        }
+        // Une case pleine d’encre prend la clarté de ses voisines. Un bord noir reste noir.
+        let least = max(1, paper.sorted()[paper.count * 95 / 100] * 0.2)
+        let calm = paper.indices.map { i -> Float in
+            let r = i / columns, c = i % columns
+            var near: [Float] = []
+            for y in max(0, r - 1)...min(rows - 1, r + 1) { near += paper[(y * columns + max(0, c - 1))...(y * columns + min(columns - 1, c + 1))] }
+            let mean = near.reduce(0, +) / Float(near.count), clear = near.filter { $0 >= mean }
+            return max(least, clear.reduce(0, +) / Float(clear.count))
+        }
+        func spread(_ n: Int, _ cells: Int) -> [(Int, Float)] {
+            (0..<n).map { i in
+                let p = max(0, min(Float(cells - 1) - 0.001, (Float(i) + 0.5) / Float(side) - 0.5))
+                return (Int(p), p - p.rounded(.down))
+            }
+        }
+        let xs = spread(w, columns), ys = spread(h, rows)
+        let result = [UInt8](unsafeUninitializedCapacity: w * h) { out, count in
+            var line = [Float](repeating: 0, count: columns)
+            for y in 0..<h {
+                let (r, f) = ys[y]
+                for c in 0..<columns { line[c] = calm[r * columns + c] * (1 - f) + calm[(r + 1) * columns + c] * f }
+                for x in 0..<w {
+                    let (c, g) = xs[x], light = line[c] * (1 - g) + line[c + 1] * g
+                    // Un peu plus que blanc : le grain du papier disparaît.
+                    out[y * w + x] = UInt8(min(255, Float(pixels[y * w + x]) * 266 / light))
+                }
+            }
+            count = w * h
+        }
+        return GrayImage(width: w, height: h, pixels: result)
+    }
+
+    // Le détail des lettres seul : chaque point moins la moyenne autour de lui. Une ligne d’écriture ressemble à toutes les autres, ses lettres non.
+    func detailed() -> GrayImage {
+        let w = width, h = height, r = 6
+        var total = [Int32](repeating: 0, count: (w + 1) * (h + 1))
+        for y in 0..<h {
+            var row: Int32 = 0
+            for x in 0..<w {
+                row &+= Int32(pixels[y * w + x])
+                total[(y + 1) * (w + 1) + x + 1] = total[y * (w + 1) + x + 1] &+ row
+            }
+        }
+        let result = [UInt8](unsafeUninitializedCapacity: w * h) { out, count in
+            for y in 0..<h {
+                let top = max(0, y - r) * (w + 1), low = min(h, y + r + 1) * (w + 1), rows = min(h, y + r + 1) - max(0, y - r)
+                for x in 0..<w {
+                    let a = max(0, x - r), b = min(w, x + r + 1)
+                    let mean = (total[low + b] &- total[top + b] &- total[low + a] &+ total[top + a]) / Int32(rows * (b - a))
+                    out[y * w + x] = UInt8(max(0, min(255, 128 &+ Int32(pixels[y * w + x]) &- mean)))
+                }
+            }
+            count = w * h
+        }
+        return GrayImage(width: w, height: h, pixels: result)
+    }
+
+    // La force du détail dans un petit carré : nulle sur du papier vide ou sur la peau, grande sur des lettres.
+    func relief(_ x: Int, _ y: Int, _ side: Int) -> Int {
+        var sum = 0
+        for j in y..<(y + side) { for i in x..<(x + side) { sum += abs(Int(pixels[j * width + i]) - 128) } }
+        return sum / (side * side)
+    }
+
     // Une taille au-dessous, divisée par 1,2.
     func shrunk() -> GrayImage {
         let w = Int(Float(width) / InkReader.ratio), h = Int(Float(height) / InkReader.ratio)
@@ -119,6 +200,7 @@ enum InkReader {
     static let ratio: Float = 1.2
     static let half = 24
     static let light: [Int32] = [86, 60, 21, 4], soft: [Int32] = [54, 49, 34, 18]
+    private static let margin: Float = 0.08
 
     // 256 comparaisons entre deux endroits du voisinage, tournées dans 64 directions.
     private static let pattern: [(Int8, Int8, Int8, Int8)] = {
@@ -229,11 +311,19 @@ enum InkReader {
         let first = ((Int(turn) + 2) / 4 % 64) * 256
         var result = SIMD4<UInt64>()
         pattern.withUnsafeBufferPointer { pattern in
+            var low = UInt8.max, high = UInt8.min
+            for p in pattern[first..<(first + 256)] {
+                let a = px[at + Int(p.1) * w + Int(p.0)], b = px[at + Int(p.3) * w + Int(p.2)]
+                low = min(low, a, b)
+                high = max(high, a, b)
+            }
+            // Deux endroits presque aussi clairs ne disent rien : le grain du papier en déciderait.
+            let gap = Int(Float(high - low) * margin)
             for lane in 0..<4 {
                 var bits: UInt64 = 0
                 for k in 0..<64 {
                     let p = pattern[first + lane * 64 + k]
-                    if px[at + Int(p.1) * w + Int(p.0)] < px[at + Int(p.3) * w + Int(p.2)] { bits |= 1 << UInt64(k) }
+                    if Int(px[at + Int(p.1) * w + Int(p.0)]) + gap < Int(px[at + Int(p.3) * w + Int(p.2)]) { bits |= 1 << UInt64(k) }
                 }
                 result[lane] = bits
             }
@@ -309,20 +399,108 @@ struct Projection {
     }
 }
 
-// Une page reconnue dans une photo. Le papier bombé est corrigé par les points voisins.
+// Une image du Moushaf papier, prête à être lue : ses points remarquables et le détail de ses lettres.
+struct PaperShot {
+    let map: InkMap
+    let ink: GrayImage
+    let grid: PointGrid
+
+    init(_ photo: GrayImage) {
+        let even = photo.evened()
+        map = InkReader.read(even, count: 1000, levels: 5)
+        ink = even.blurred(InkReader.light).detailed()
+        grid = PointGrid(map)
+    }
+}
+
+// La teinte de l’image, par cases de quatre points : combien le rouge dépasse le vert.
+// La peau est plus rouge que le papier, à l’ombre comme en pleine lumière.
+struct Tint {
+    static let side = 4
+    let columns: Int
+    let rows: Int
+    let values: [Float]
+
+    // La couleur de la vidéo : pour chaque point, un octet de bleu et un octet de rouge, autour de 128.
+    init(light: GrayImage, color: UnsafePointer<UInt8>, stride: Int) {
+        let side = Self.side, columns = light.width / side, rows = light.height / side
+        var cells = [SIMD2<Float>](repeating: .zero, count: columns * rows)
+        for r in 0..<rows {
+            for c in 0..<columns {
+                var y: Int32 = 0, blue: Int32 = 0, red: Int32 = 0
+                for j in (r * side)..<((r + 1) * side) {
+                    for i in (c * side)..<((c + 1) * side) {
+                        y &+= Int32(light.pixels[j * light.width + i])
+                        blue &+= Int32(color[j * stride + 2 * i]) &- 128
+                        red &+= Int32(color[j * stride + 2 * i + 1]) &- 128
+                    }
+                }
+                let v = Float(y), b = Float(blue), d = Float(red)
+                cells[r * columns + c] = SIMD2(v + 1.5748 * d, v - 0.1873 * b - 0.4681 * d)
+            }
+        }
+        // Chaque case avec ses voisines : dans l’ombre, le grain de l’image a lui aussi des couleurs.
+        var values = [Float](repeating: 1, count: columns * rows)
+        for r in 0..<rows {
+            for c in 0..<columns {
+                var sum = SIMD2<Float>(repeating: 1)
+                for y in max(0, r - 1)...min(rows - 1, r + 1) { for x in max(0, c - 1)...min(columns - 1, c + 1) { sum += cells[y * columns + x] } }
+                values[r * columns + c] = max(1, sum.x) / max(1, sum.y)
+            }
+        }
+        self.columns = columns
+        self.rows = rows
+        self.values = values
+    }
+
+    func at(_ p: Spot) -> Float { values[max(0, min(rows - 1, Int(p.y) / Self.side)) * columns + max(0, min(columns - 1, Int(p.x) / Self.side))] }
+}
+
+// Une page telle qu’elle est imprimée : le détail de ses lettres, ses mots et leur place.
+struct PagePrint {
+    static let width = 420, height = 691
+    let ink: GrayImage
+    let words: [Position]
+    let frames: [CGRect]
+
+    init(_ image: GrayImage, _ regions: [WordRegion], page: Int) {
+        ink = image.blurred(InkReader.soft).detailed()
+        words = regions.map(\.position)
+        frames = regions.map { $0.rect(page: page) }
+    }
+
+    // La force des lettres imprimées autour d’un endroit de la page.
+    func letters(at p: Spot) -> Int {
+        let scale = Double(Self.width) / 450
+        return ink.relief(max(0, min(Self.width - 4, Int(p.x * scale) - 2)), max(0, min(Self.height - 4, Int(p.y * scale) - 2)), 4)
+    }
+
+    // Le mot le plus proche d’un endroit de la page. Entre deux mots, celui déjà montré reste : un doigt tremble toujours un peu.
+    func word(at p: Spot, keeping old: Position? = nil) -> Position? {
+        func gap(_ k: Int) -> Double {
+            let f = frames[k], aside = max(0, Double(f.minX) - p.x, p.x - Double(f.maxX)), over = max(0, Double(f.minY) - p.y, p.y - Double(f.maxY))
+            return aside + 1.5 * over
+        }
+        guard let near = frames.indices.min(by: { gap($0) < gap($1) }), gap(near) <= 14 else { return nil }
+        if let old, let k = words.firstIndex(of: old), gap(k) < min(6, Double(frames[near].width) / 6) { return old }
+        return words[near]
+    }
+}
+
+// Une page reconnue dans une photo. Le papier bombé est corrigé par les mots voisins.
 struct PageSight {
-    let sheet: Int          // rang dans l’index : édition x 604 + page - 1
-    let support: Int
-    let share: Double       // part des points de la page visibles dans la photo et retrouvés
+    var sheet: Int          // rang dans l’index : édition x 604 + page - 1
+    let anchor: Int         // la même page, dans l’édition dont les points l’ont placée
+    let support: Int        // points de la page retrouvés
     let toPage: Projection
     let toPhoto: Projection
-    let marks: [(photo: Spot, gap: Spot)]
+    var marks: [(photo: Spot, gap: Spot)]
+    // Les mots visibles, et ceux dont l’encre est bien celle de la page.
+    var seen = 0, agreed = 0
     var page: Int { sheet % 604 + 1 }
     var edition: Int { sheet / 604 }
-    // Aux essais, un texte étranger n’a jamais dépassé 29 points ni un dixième de la page.
-    var sure: Bool { support >= 40 && share >= 0.15 }
-    // Une page déjà trouvée demande moins de preuves pour être suivie.
-    var likely: Bool { support >= 32 && share >= 0.12 }
+    var share: Double { Double(agreed) / Double(max(1, seen)) }
+    var sure: Bool { agreed >= 6 && share >= 0.4 }
 
     private func bend(_ p: Spot) -> Spot {
         var sum = Spot(), weight = 0.35
@@ -343,16 +521,6 @@ struct PageSight {
     func holds(_ p: Spot) -> Bool {
         let q = toPage.apply(p)
         return q.x > 0 && q.x < 450 && q.y > 0 && q.y < 740
-    }
-
-    // Le mot visé sur la photo, parmi les cadres de la page. Entre deux lignes, la plus proche l’emporte.
-    func word(at p: Spot, among frames: [CGRect]) -> Int? {
-        let q = onPage(p)
-        func gap(_ f: CGRect) -> Double {
-            let aside = max(0, Double(f.minX) - q.x, q.x - Double(f.maxX)), over = max(0, Double(f.minY) - q.y, q.y - Double(f.maxY))
-            return aside + 1.5 * over
-        }
-        return frames.indices.min { gap(frames[$0]) < gap(frames[$1]) }.flatMap { gap(frames[$0]) <= 14 ? $0 : nil }
     }
 
     // Le contour d’un mot sur la photo. Il suit le papier bombé.
@@ -499,21 +667,138 @@ final class PageIndex {
     }
 }
 
+// Trouver la page d’une photo parmi toutes celles de l’index.
 struct PageFinder {
     let index: PageIndex
+    // La page imprimée d’un rang de l’index.
+    let printed: (Int) -> PagePrint?
 
-    // Un premier tri par les voix de tous les points, puis chaque page bien placée est regardée seule.
-    func find(_ map: InkMap, among kept: Int = 24) -> PageSight? {
-        var votes = [Int](repeating: 0, count: index.sheets)
-        for match in index.nearest(map) { votes[index.entry(match.entry).sheet] += 1 }
-        let grid = PointGrid(map)
-        return votes.indices.filter { votes[$0] > 1 }.sorted { (votes[$0], $1) > (votes[$1], $0) }.prefix(kept)
-            .compactMap { settle($0, map, grid) }.max { $0.support < $1.support }
+    // Un premier tri par les voix de tous les points, puis l’encre des mots tranche entre les pages les mieux placées.
+    func find(_ shot: PaperShot) -> PageSight? {
+        var votes = [Float](repeating: 0, count: index.sheets)
+        for match in index.nearest(shot.map) {
+            // Un point très ressemblant pèse bien plus qu’un point douteux.
+            let weight = Float(70 - match.distance)
+            votes[index.entry(match.entry).sheet] += weight * weight * weight
+        }
+        // Les éditions d’une même page se ressemblent : chacune compte aussi les voix des autres.
+        let pages = (0..<604).map { page in stride(from: page, to: votes.count, by: 604).reduce(Float(0)) { $0 + votes[$1] } }
+        let scores = votes.indices.map { pages[$0 % 604] + votes[$0] }
+        var best: PageSight?
+        for sheet in scores.indices.sorted(by: { (scores[$0], $1) > (scores[$1], $0) }).prefix(160) where votes[sheet] > 0 {
+            guard let placed = settle(sheet, shot), placed.support >= 18 else { continue }
+            let sight = prove(placed, shot)
+            guard sight.sure, sight.agreed > best?.agreed ?? 0 else { continue }
+            best = sight
+            // Une page aussi bien prouvée ne peut pas être une autre.
+            if sight.agreed >= 12 && sight.share > 0.6 { break }
+        }
+        guard let first = best else { return nil }
+        // Les trois éditions ont la même mise en page : à la même place, la plus fidèle à l’encre est la bonne.
+        return stride(from: first.page - 1, to: index.sheets, by: 604).map { sheet in
+            var same = first
+            same.sheet = sheet
+            return prove(same, shot)
+        }.max { $0.agreed < $1.agreed }
     }
 
-    func look(for sheet: Int, in map: InkMap) -> PageSight? { settle(sheet, map, PointGrid(map)) }
+    // Une seule page, placée par les points de l’une des éditions données.
+    func look(for sheet: Int, by anchors: [Int], in shot: PaperShot) -> PageSight? {
+        for anchor in anchors {
+            guard let placed = settle(anchor, shot) else { continue }
+            var sight = prove(placed, shot)
+            // Les mots déjà retrouvés corrigent la place des autres, puis l’édition cherchée est comparée à son tour.
+            if anchor != sheet {
+                sight.sheet = sheet
+                sight = prove(sight, shot)
+            }
+            if sight.sure { return sight }
+        }
+        return nil
+    }
 
-    private func settle(_ sheet: Int, _ map: InkMap, _ grid: PointGrid) -> PageSight? {
+    // Chaque mot visible de la page est comparé à la photo, à quelques points près. Un mot retrouvé donne sa place exacte.
+    private func prove(_ sight: PageSight, _ shot: PaperShot) -> PageSight {
+        guard let page = printed(sight.sheet) else { return sight }
+        var result = sight
+        result.seen = 0
+        result.agreed = 0
+        var marks: [(photo: Spot, gap: Spot)] = []
+        for frame in page.frames {
+            guard let word = Self.compare(frame, sight, shot.ink, page.ink) else { continue }
+            result.seen += 1
+            guard word.agreement >= 0.5 else { continue }
+            result.agreed += 1
+            marks.append((word.place, Spot(Double(frame.midX), Double(frame.midY)) - sight.toPage.apply(word.place)))
+        }
+        if result.sure { result.marks = marks }
+        return result
+    }
+
+    // La ressemblance des lettres d’un mot, et la place de son centre sur la photo. Rien si le mot sort de l’image.
+    static func compare(_ frame: CGRect, _ sight: PageSight, _ photo: GrayImage, _ page: GrayImage) -> (agreement: Float, place: Spot)? {
+        let step = 1.2, aside = 4, above = 3, tall = 16, half = max(6, Int(Double(frame.width) / step / 2))
+        let center = Spot(Double(frame.midX), Double(frame.midY)), place = sight.onPhoto(center)
+        let across = (sight.onPhoto(center + Spot(8, 0)) - place) * (step / 8), down = (sight.onPhoto(center + Spot(0, 8)) - place) * (step / 8)
+        let w = 2 * half + 1, h = 2 * tall + 1, wide = w + 2 * aside, high = h + 2 * above
+        func inside(_ x: Int, _ y: Int) -> Bool {
+            let p = place + across * Double(x) + down * Double(y)
+            return p.x > 1 && p.y > 1 && p.x < Double(photo.width - 2) && p.y < Double(photo.height - 2)
+        }
+        let x = half + aside, y = tall + above
+        guard inside(-x, -y), inside(x, -y), inside(x, y), inside(-x, y) else { return nil }
+        func patch(_ image: GrayImage, _ start: Spot, _ right: Spot, _ under: Spot, _ w: Int, _ h: Int) -> [Int32] {
+            [Int32](unsafeUninitializedCapacity: w * h) { out, count in
+                image.pixels.withUnsafeBufferPointer { px in
+                    for y in 0..<h {
+                        var p = start + under * Double(y)
+                        for x in 0..<w {
+                            let u = max(0, min(Double(image.width - 2), p.x)), v = max(0, min(Double(image.height - 2), p.y))
+                            let c = Int(u), r = Int(v), fx = Int32((u - Double(c)) * 256), fy = Int32((v - Double(r)) * 256), i = r * image.width + c
+                            let top = Int32(px[i]) &* (256 &- fx) &+ Int32(px[i + 1]) &* fx, low = Int32(px[i + image.width]) &* (256 &- fx) &+ Int32(px[i + image.width + 1]) &* fx
+                            out[y * w + x] = (top &* (256 &- fy) &+ low &* fy) >> 16
+                            p += right
+                        }
+                    }
+                }
+                count = w * h
+            }
+        }
+        let unit = 450 / Double(PagePrint.width), size = Int32(w * h)
+        var ours = patch(page, (center - Spot(Double(half), Double(tall)) * step) / unit - Spot(0.5, 0.5), Spot(step / unit, 0), Spot(0, step / unit), w, h)
+        let theirs = patch(photo, place - across * Double(x) - down * Double(y), across, down, wide, high)
+        let mean = ours.reduce(0, &+) / size
+        for i in ours.indices { ours[i] &-= mean }
+        // La moyenne est arrondie : ce qui reste compte dans l’accord.
+        let rest = Double(ours.reduce(0, &+)), power = Double(ours.reduce(0) { $0 &+ $1 &* $1 }) - rest * rest / Double(size)
+        guard power > 0 else { return nil }
+        var best = -1.0, at = Spot()
+        ours.withUnsafeBufferPointer { ours in
+            theirs.withUnsafeBufferPointer { theirs in
+                for sy in 0...(2 * above) {
+                    for sx in 0...(2 * aside) {
+                        var sum: Int32 = 0, square: Int32 = 0, both: Int32 = 0
+                        for y in 0..<h {
+                            let a = theirs.baseAddress! + (y + sy) * wide + sx, b = ours.baseAddress! + y * w
+                            for x in 0..<w {
+                                sum &+= a[x]
+                                square &+= a[x] &* a[x]
+                                both &+= a[x] &* b[x]
+                            }
+                        }
+                        let spread = Double(square) - Double(sum) * Double(sum) / Double(size)
+                        // Sans relief, il n’y a pas de lettres : un doigt ou une marge.
+                        let r = spread > 9 * Double(size) ? (Double(both) - Double(sum) * rest / Double(size)) / (spread * power).squareRoot() : 0
+                        if r > best { best = r; at = Spot(Double(sx - aside), Double(sy - above)) }
+                    }
+                }
+            }
+        }
+        return (Float(best), place + across * at.x + down * at.y)
+    }
+
+    private func settle(_ sheet: Int, _ shot: PaperShot) -> PageSight? {
+        let map = shot.map
         let matches = index.nearest(map, in: sheet)
         guard matches.count >= 5 else { return nil }
         let pairs = matches.sorted { ($0.distance, $0.point) < ($1.distance, $1.point) }.prefix(64).map { m -> (photo: Spot, page: Spot) in
@@ -551,7 +836,7 @@ struct PageFinder {
             var taken: [Int: (distance: Int, page: Spot)] = [:]
             for (entry, code) in mine where round.reach > 800 || known.contains(where: { ($0 - entry.spot).square < round.reach * round.reach }) {
                 var top = 81, at: Int?
-                grid.each(near: back.apply(entry.spot), within: round.radius) { q in
+                shot.grid.each(near: back.apply(entry.spot), within: round.radius) { q in
                     guard abs(Int(Int8(bitPattern: map.points[q].turn &- entry.turn))) <= 28 else { return }
                     let d = index.distance(map.codes[q], code)
                     if d < top { top = d; at = q }
@@ -569,8 +854,7 @@ struct PageFinder {
             let gap: Spot = pair.page - shape.apply(pair.photo)
             if gap.square < 100 { marks.append((pair.photo, gap)) }
         }
-        let seen = mine.reduce(0) { $0 + (grid.holds(back.apply($1.0.spot)) ? 1 : 0) }
-        return PageSight(sheet: sheet, support: marks.count, share: Double(marks.count) / Double(max(1, seen)), toPage: shape, toPhoto: back, marks: marks)
+        return PageSight(sheet: sheet, anchor: sheet, support: marks.count, toPage: shape, toPhoto: back, marks: marks)
     }
 }
 
@@ -578,47 +862,51 @@ struct PageFinder {
 struct PageTracker {
     let finder: PageFinder
     private(set) var sheet: Int?
-    private var missed = 0
+    private var anchor = 0, missed = 0
 
-    init(_ index: PageIndex) { finder = PageFinder(index: index) }
+    init(_ finder: PageFinder) { self.finder = finder }
 
-    // L’endroit visé départage les deux pages d’un livre ouvert : l’impaire à droite, la paire à gauche.
-    mutating func look(_ map: InkMap, at target: Spot) -> PageSight? {
+    // Les pages reconnues dans l’image : une seule, ou les deux d’un livre ouvert.
+    mutating func look(_ shot: PaperShot) -> [PageSight] {
+        var seen: [PageSight] = []
         if sheet == nil {
             // Une table ou un mur n’a presque pas d’encre.
-            guard map.points.count >= 60, let first = finder.find(map), first.sure else { return nil }
-            sheet = first.sheet
-            missed = 0
-            if first.holds(target) { return first }
+            guard shot.map.points.count >= 60, let found = finder.find(shot) else { return [] }
+            seen = [found]
+            sheet = found.sheet
+            anchor = found.anchor
         }
-        guard let known = sheet else { return nil }
+        guard let known = sheet else { return [] }
+        if seen.isEmpty {
+            // Les points de l’édition qui a placé la page la dernière fois, sinon ceux des deux autres.
+            let others = stride(from: known % 604, to: finder.index.sheets, by: 604).filter { $0 != anchor }
+            seen = finder.look(for: known, by: [anchor] + others, in: shot).map { [$0] } ?? []
+        }
+        // L’impaire est à droite, la paire à gauche.
         let facing = known % 604 % 2 == 0 ? known + 1 : known - 1
-        let seen = [known, facing].compactMap { finder.look(for: $0, in: map) }.filter(\.likely)
-        guard let sight = seen.first(where: { $0.holds(target) }) ?? seen.max(by: { $0.support < $1.support }) else {
+        if let other = finder.look(for: facing, by: [anchor + facing - known], in: shot) { seen.append(other) }
+        guard let next = seen.first else {
             missed += 1
             if missed > 3 { sheet = nil }
-            return nil
+            return []
         }
-        sheet = sight.sheet
+        sheet = next.sheet
+        anchor = next.anchor
         missed = 0
-        return sight
+        return seen
     }
 }
 
-// Une image du Moushaf papier : la page reconnue et ses mots.
+// Une page reconnue dans l’image, avec ses mots.
 struct PaperLook {
     let sight: PageSight
-    let regions: [WordRegion]
+    let printed: PagePrint
     var page: Int { sight.page }
 
-    func word(at p: Spot) -> Position? {
-        sight.word(at: p, among: regions.map { $0.rect(page: page) }).map { regions[$0].position }
-    }
+    func word(at p: Spot) -> Position? { printed.word(at: sight.onPage(p)) }
 
     // Le contour d’un mot, s’il se trouve sur cette page.
-    func outline(of p: Position) -> [Spot] {
-        regions.first { $0.position == p }.map { sight.outline($0.rect(page: page)) } ?? []
-    }
+    func outline(of p: Position) -> [Spot] { printed.words.firstIndex(of: p).map { sight.outline(printed.frames[$0]) } ?? [] }
 }
 
 // Un doigt qui passe ne change rien : un mot compte quand il reste montré un instant.
@@ -626,6 +914,8 @@ struct Pointing<Word: Equatable> {
     private var last: Word?
     private var count = 0
     private var told: Word?
+    // Le mot sous le doigt, ou le dernier rendu si le doigt vient d’échapper à une image.
+    var current: Word? { last ?? told }
 
     // Rend un mot une seule fois. Retirer le doigt permet de montrer de nouveau le même.
     mutating func see(_ word: Word?) -> Word? {
@@ -634,6 +924,44 @@ struct Pointing<Word: Equatable> {
         guard count >= 3, word != told else { return nil }
         told = word
         return word
+    }
+}
+
+// Ce que montre le Moushaf papier, image après image : les pages, puis le mot montré du doigt ou touché à l’écran.
+struct PaperReader {
+    private let printed: (Int) -> PagePrint?
+    private var tracker: PageTracker
+    private var pointing = Pointing<Position>()
+    private var touched: (spot: Spot, tries: Int)?
+    // Après un mot touché à l’écran, un doigt resté sur la page ne montre plus rien avant d’être retiré.
+    private var resting = false
+
+    init(_ index: PageIndex, printed: @escaping (Int) -> PagePrint?) {
+        self.printed = printed
+        tracker = PageTracker(PageFinder(index: index, printed: printed))
+    }
+
+    // Toucher un mot sur l’image vaut un doigt posé sur le papier.
+    mutating func touch(_ p: Spot) { touched = (p, 12) }
+
+    // Le mot n’est rendu qu’une fois, quand il vient d’être montré.
+    mutating func read(_ light: GrayImage, _ tint: Tint, shows: (Spot) -> Bool = { _ in true }) -> (looks: [PaperLook], word: Position?) {
+        let shot = PaperShot(light)
+        let looks = tracker.look(shot).compactMap { sight in printed(sight.sheet).map { PaperLook(sight: sight, printed: $0) } }
+        // Un doigt peut traverser une page pour montrer un mot de l’autre : son bout est le plus haut des deux.
+        let hands = looks.compactMap { look in Finger(shot, tint, on: look).map { (look: look, finger: $0, tip: look.sight.onPhoto($0.tip)) } }
+        let hand = hands.filter { shows($0.tip) }.min { $0.tip.y < $1.tip.y }
+        let aimed = hand.flatMap { $0.look.printed.word(at: $0.finger.aim, keeping: pointing.current) }
+        var word = pointing.see(aimed)
+        if pointing.current == nil { resting = false }
+        if resting { word = nil }
+        if let touch = touched {
+            let found = looks.lazy.compactMap { $0.word(at: touch.spot) }.first
+            word = found ?? word
+            if found != nil { resting = pointing.current != nil }
+            touched = found != nil || touch.tries == 0 ? nil : (touch.spot, touch.tries - 1)
+        }
+        return (looks, word)
     }
 }
 
@@ -652,14 +980,103 @@ struct PaperFrame {
     func shows(_ p: Spot) -> Bool { CGRect(origin: .zero, size: size).contains(onScreen(p)) }
 }
 
-// Le bout du doigt cache le bas du mot : viser un peu plus loin, dans le sens de la dernière phalange.
-enum Finger {
-    static func aim(tip: Spot, joint: Spot, knuckle: Spot) -> Spot? {
-        let last = tip - joint, before = joint - knuckle, whole = tip - knuckle
-        let length = last.square.squareRoot() + before.square.squareRoot()
-        // Un doigt replié ou vu de face ne montre rien.
-        guard length > 24, whole.square.squareRoot() > 0.9 * length else { return nil }
-        return tip + last * 0.35
+// Le doigt posé sur la page : une large tache couleur de peau, qui entre par un bord du texte et cache des lettres.
+struct Finger {
+    let tip: Spot       // le haut du bout du doigt, sur la page
+    // Le mot montré est juste au-dessus du doigt.
+    var aim: Spot { tip - Spot(0, 30) }
+
+    init?(_ shot: PaperShot, _ tint: Tint, on look: PaperLook) {
+        let sight = look.sight, frames = look.printed.frames
+        guard let first = frames.first else { return nil }
+        let block = frames.dropFirst().reduce(first) { $0.union($1) }
+        let left = Double(block.minX) - 8, right = Double(block.maxX) + 8, top = Double(block.minY) - 4, bottom = Double(block.maxY) + 34
+        let columns = tint.columns, rows = tint.rows, side = Tint.side
+        // La place des cases sur la page. Celles qui sont hors du texte ne comptent pas.
+        let spots = (0..<(columns * rows)).map { i -> Spot? in
+            let q = sight.toPage.apply(Spot(Double(i % columns) + 0.5, Double(i / columns) + 0.5) * Double(side))
+            return q.x > left && q.x < right && q.y > top && q.y < bottom ? q : nil
+        }
+        let inside = spots.indices.filter { spots[$0] != nil }
+        // La couleur du papier se lit sur les mots reconnus, celle de la peau sur la partie la plus rouge, grande comme un bout de doigt.
+        let paper = sight.marks.map { tint.at($0.photo) }.sorted()
+        guard paper.count >= 4, let center = inside.dropFirst(inside.count / 2).first, let q = spots[center] else { return nil }
+        let unit = (sight.toPage.apply(sight.toPhoto.apply(q) + Spot(Double(side), 0)) - q).square.squareRoot(), white = paper[paper.count / 2]
+        guard unit > 0.5, unit < 40 else { return nil }
+        let reds = inside.map { tint.values[$0] / white }.sorted(by: >), rank = Int(900 / (unit * unit))
+        guard rank < reds.count, reds[rank] > 1.05 else { return nil }
+        let skin = white * (1 + max(0.05, 0.3 * (reds[rank] - 1)))
+        // Les lettres vues sur la photo, et celles que la page imprimée porte au même endroit.
+        var seen = [Int](repeating: 0, count: spots.count), expected = seen
+        for i in inside {
+            seen[i] = shot.ink.relief(i % columns * side, i / columns * side, side)
+            expected[i] = look.printed.letters(at: spots[i]!)
+        }
+        let clear = Double(seen.reduce(0, +)) / Double(max(1, expected.reduce(0, +)))
+        // Dans l’ombre, le papier rougit aussi, mais on y voit encore des lettres.
+        let warm = spots.indices.map { spots[$0] != nil && tint.values[$0] > skin && (seen[$0] < 25 || tint.values[$0] > 1.25 * white) }
+        // Un doigt est large : une lettre en couleur ou un filet du cadre ne le sont pas.
+        let reach = max(1, Int(12 / unit))
+        func sums(_ on: (Int) -> Bool) -> [Int32] {
+            var total = [Int32](repeating: 0, count: (columns + 1) * (rows + 1))
+            for r in 0..<rows {
+                var row: Int32 = 0
+                for c in 0..<columns {
+                    if on(r * columns + c) { row += 1 }
+                    total[(r + 1) * (columns + 1) + c + 1] = total[r * (columns + 1) + c + 1] + row
+                }
+            }
+            return total
+        }
+        func count(_ total: [Int32], _ i: Int) -> Int32 {
+            let r = i / columns, c = i % columns, a = max(0, r - reach) * (columns + 1), b = min(rows, r + reach + 1) * (columns + 1)
+            let x = max(0, c - reach), y = min(columns, c + reach + 1)
+            return total[b + y] - total[a + y] - total[b + x] + total[a + x]
+        }
+        let cold = sums { spots[$0] != nil && !warm[$0] }
+        let core = warm.indices.map { warm[$0] && count(cold, $0) == 0 }, near = sums { core[$0] }
+        var thick = warm.indices.map { warm[$0] && count(near, $0) > 0 }
+        var best: (length: Double, tip: Spot)?
+        for start in thick.indices where thick[start] {
+            var cells = [start], next = 0, doors: [Spot] = []
+            thick[start] = false
+            while next < cells.count {
+                let at = cells[next], c = at % columns, r = at / columns
+                next += 1
+                var door = false
+                for (x, y) in [(c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)] {
+                    guard x >= 0, y >= 0, x < columns, y < rows, spots[y * columns + x] != nil else { door = true; continue }
+                    let to = y * columns + x
+                    if thick[to] { thick[to] = false; cells.append(to) }
+                }
+                if door { doors.append(spots[at]!) }
+            }
+            // La main vient de l’extérieur du texte.
+            guard !doors.isEmpty else { continue }
+            let gate = doors.reduce(Spot(), +) / Double(doors.count), places = cells.map { spots[$0]! }
+            // Le titre d’une sourate, en couleur, est une bande large et basse.
+            let xs = places.map(\.x), ys = places.map(\.y)
+            guard xs.max()! - xs.min()! < 220 || ys.max()! - ys.min()! > 70 else { continue }
+            let far = places.max { ($0 - gate).square < ($1 - gate).square }!, length = (far - gate).square.squareRoot()
+            guard length > 16, length > best?.length ?? 0 else { continue }
+            // Une teinte à peine rouge ne suffit pas : il faut que des lettres aient disparu à l’intérieur. Le bord du doigt, lui, ressemble à de l’encre.
+            let red = cells.map { tint.values[$0] / white }.sorted()[cells.count / 2], inner = cells.filter { core[$0] }
+            let gone = inner.reduce(0) { $0 + expected[$1] }
+            let hidden = gone > 150 && Double(inner.reduce(0) { $0 + seen[$1] }) < 0.5 * clear * Double(gone)
+            guard red > 1.15 || hidden else { continue }
+            // La dernière phalange seulement : le reste d’un doigt penché peut être plus haut que son bout.
+            let axis = (far - gate) / length, slanted = length >= 70
+            func reach(_ p: Spot, _ way: Spot) -> Double { (p.x * way.x + p.y * way.y) / way.square.squareRoot() }
+            let last = slanted ? places.filter { reach($0 - gate, axis) > length - 50 } : places
+            let high = last.map(\.y).sorted()[min(5, last.count - 1)]
+            // Le bout d’un doigt penché est entre son point le plus haut et le plus avancé.
+            let lean = slanted ? axis * 0.5 - Spot(0, 1) : Spot(0, -1)
+            let summit = last.map { reach($0, lean) }.sorted(by: >)[min(5, last.count - 1)], crest = last.filter { reach($0, lean) > summit - 10 }
+            best = (length, Spot(crest.reduce(0) { $0 + $1.x } / Double(crest.count), high))
+        }
+        guard let best else { return nil }
+        // Les mots suivent le papier bombé, le doigt aussi.
+        tip = sight.onPage(sight.toPhoto.apply(best.tip))
     }
 }
 
@@ -677,8 +1094,6 @@ struct PointGrid {
         cells = Array(repeating: [], count: columns * rows)
         for (i, p) in map.points.enumerated() { cells[Int(p.y / 16) * columns + Int(p.x / 16)].append(Int32(i)) }
     }
-
-    func holds(_ p: Spot) -> Bool { p.x > 24 && p.y > 24 && p.x < Double(columns) * side - 24 && p.y < Double(rows) * side - 24 }
 
     func each(near p: Spot, within radius: Double, _ body: (Int) -> Void) {
         guard p.x.isFinite, p.y.isFinite, abs(p.x) < 1e5, abs(p.y) < 1e5 else { return }

@@ -2078,52 +2078,113 @@ do {
 }
 
 do {
-    // Moushaf papier : deux photos simulées d’une édition qui n’est pas celle de l’app.
+    // Moushaf papier : des photos simulées d’une édition qui n’est pas celle de l’app.
     let folder = URL(fileURLWithPath:"Lafzya/Corpus",isDirectory:true)
     let index = try PageIndex(Data(contentsOf:folder.appendingPathComponent("empreintes.bin"),options:.mappedIfSafe))
     precondition(index.sheets == 3 * 604 && (0..<index.sheets).allSatisfy { index.points(of:$0).count >= 40 })
     precondition((try? PageIndex(Data(repeating:7,count:4096))) == nil)
-    func photo(_ name:String) throws -> InkMap {
+    func image(_ name:String,_ width:Int = 540,_ height:Int = 960) throws -> GrayImage {
         let file = try Data(contentsOf:URL(fileURLWithPath:"Tests/Papier/\(name).pgm"))
-        return InkReader.read(GrayImage(width:540,height:960,pixels:[UInt8](file.suffix(540 * 960))),count:1000,levels:5)
+        return GrayImage(width:width,height:height,pixels:[UInt8](file.suffix(width * height)))
     }
-    let layout = try Mushaf.regions(of:.madani1405,in:folder)
-    precondition(layout.count == 604)
-    let right = try photo("page-387"), open = try photo("pages-387-388")
-    var tracker = PageTracker(index)
-    let blank = InkReader.read(GrayImage(width:540,height:960,pixels:[UInt8](repeating:140,count:540 * 960)),count:1000,levels:5)
-    precondition(blank.points.isEmpty && tracker.look(blank,at:Spot(270,480)) == nil && tracker.sheet == nil)
-    let first = Spot(238,185.2), second = Spot(169.8,225.5)
-    func look(_ map:InkMap,_ p:Spot) -> PaperLook? {
-        tracker.look(map,at:p).map { sight in
-            precondition(Edition.allCases[sight.edition] == .madani1405)
-            return PaperLook(sight:sight,regions:layout[sight.page - 1])
-        }
+    let layouts = try Edition.allCases.map { try Mushaf.regions(of:$0,in:folder) }
+    precondition(layouts.allSatisfy { $0.count == 604 })
+    // Les pages 387 et 388 telles qu’elles sont imprimées dans les trois éditions.
+    let size = PagePrint.width * PagePrint.height, strip = try image("imprimees",PagePrint.width,6 * PagePrint.height)
+    let prints = Dictionary(uniqueKeysWithValues:(0..<6).map { k -> (Int,PagePrint) in
+        let sheet = k / 2 * 604 + 386 + k % 2, page = sheet % 604 + 1
+        let paper = GrayImage(width:PagePrint.width,height:PagePrint.height,pixels:Array(strip.pixels[(k * size)..<((k + 1) * size)]))
+        return (sheet,PagePrint(paper,layouts[k / 2][page - 1],page:page))
+    })
+    let layout = layouts[Edition.allCases.firstIndex(of:.madani1405)!]
+    let right = try image("page-387"), open = try image("pages-387-388"), hand = try image("doigt-388")
+    let blank = GrayImage(width:540,height:960,pixels:[UInt8](repeating:140,count:540 * 960))
+    // Les couleurs du doigt, rangées par cases de quatre points. Les autres photos sont en noir et blanc.
+    let cells = try image("doigt-388-couleurs",270,240).pixels
+    var color = [UInt8](repeating:0,count:960 * 1080)
+    for i in color.indices {
+        let row = i / 1080 / 4, cell = i % 1080 / 8
+        color[i] = cells[row * 270 + cell * 2 + i % 2]
     }
-    let one = look(right,first)!, word = layout[386][32].position
-    precondition(one.page == 387 && one.word(at:first) == word && one.outline(of:word).count == 10)
-    precondition(one.word(at:Spot(20,940)) == nil && one.outline(of:.start).isEmpty)
+    let gray = Tint(light:right,color:[UInt8](repeating:128,count:960 * 1080),stride:1080), warm = Tint(light:hand,color:color,stride:1080)
+    precondition(gray.values.allSatisfy { $0 == 1 } && warm.values.max()! > 1.2)
+
+    var reader = PaperReader(index) { prints[$0] }
+    let nothing = reader.read(blank,gray)
+    precondition(PaperShot(blank).map.points.isEmpty && nothing.looks.isEmpty && nothing.word == nil)
+    // Un mot touché à l’écran, puis plus rien tant que rien ne change.
+    let first = Spot(238,185.2), second = Spot(169.8,225.5), word = layout[386][32].position
+    reader.touch(first)
+    let one = reader.read(right,gray)
+    precondition(one.word == word && one.looks[0].page == 387 && Edition.allCases[one.looks[0].sight.edition] == .madani1405)
+    precondition(one.looks[0].word(at:Spot(20,940)) == nil && one.looks[0].outline(of:.start).isEmpty)
     // Le contour du mot entoure bien son centre sur la photo.
-    let ring = one.outline(of:word), middle = ring.reduce(Spot(),+) / Double(ring.count) - Spot(243.7,172.5)
-    precondition(middle.square < 25)
-    // Livre ouvert : le doigt passe sur la page de gauche, puis revient, sans parcourir tout le Moushaf.
-    let two = look(open,second)!
-    precondition(two.page == 388 && two.word(at:second) == layout[387][36].position)
-    precondition(look(right,first)?.page == 387)
-    for _ in 0..<3 { precondition(tracker.look(blank,at:first) == nil && tracker.sheet != nil) }
-    precondition(tracker.look(blank,at:first) == nil && tracker.sheet == nil)
+    let ring = one.looks[0].outline(of:word), middle = ring.reduce(Spot(),+) / Double(ring.count) - Spot(243.7,172.5)
+    precondition(ring.count == 10 && middle.square < 25)
+    let again = reader.read(right,gray)
+    precondition(again.word == nil && again.looks[0].page == 387)
+    // Livre ouvert : le mot touché sur la page de gauche, sans parcourir de nouveau tout le Moushaf.
+    reader.touch(second)
+    let two = reader.read(open,gray)
+    precondition(two.word == layout[387][36].position && two.looks.contains { $0.page == 388 })
+    // Le doigt traverse la page de droite pour montrer un mot de celle de gauche. Il compte à la troisième image.
+    let shown = (0..<5).map { _ in reader.read(hand,warm).word }
+    precondition(shown == [nil,nil,layout[387][64].position,nil,nil])
+    // Un mot touché à l’écran reste choisi, même si un pouce tient la page. Le doigt compte de nouveau une fois retiré.
+    var holding = PaperReader(index) { prints[$0] }
+    let pages = holding.read(hand,warm).looks, chosen = layout[387][20].position, spots = pages.flatMap { $0.outline(of:chosen) }
+    holding.touch(spots.reduce(Spot(),+) / Double(spots.count))
+    precondition(holding.read(hand,warm).word == chosen && (0..<5).allSatisfy { _ in holding.read(hand,warm).word == nil })
+    precondition((0..<3).allSatisfy { _ in holding.read(hand,gray).word == nil })
+    precondition((0..<3).map { _ in holding.read(hand,warm).word } == [nil,nil,layout[387][64].position])
+    // Hors de la partie visible à l’écran, il ne montre rien. Sans couleur non plus.
+    for (tint,seen) in [(warm,false),(gray,true)] {
+        var other = PaperReader(index) { prints[$0] }
+        let reads = (0..<4).map { _ in other.read(hand,tint,shows:{ _ in seen }) }
+        precondition(reads.allSatisfy { !$0.looks.isEmpty && $0.word == nil })
+    }
+    // L’ombre d’une main sur la moitié de la page n’empêche pas de la lire.
+    var shade = right
+    for i in shade.pixels.indices where i % 540 > 270 { shade.pixels[i] = UInt8(Double(shade.pixels[i]) * 0.3) }
+    var dark = PaperReader(index) { prints[$0] }
+    dark.touch(first)
+    precondition(dark.read(shade,gray).word == word)
+    // La page perdue de vue est oubliée à la quatrième image.
+    let finder = PageFinder(index:index) { prints[$0] }, empty = PaperShot(blank)
+    var tracker = PageTracker(finder)
+    precondition(tracker.look(PaperShot(right)).first?.page == 387)
+    for _ in 0..<3 { precondition(tracker.look(empty).isEmpty && tracker.sheet != nil) }
+    precondition(tracker.look(empty).isEmpty && tracker.sheet == nil)
+    // Une autre page n’est jamais confirmée par son encre, et rien n’est sûr sans page imprimée.
+    precondition(finder.look(for:387,by:[387],in:PaperShot(right)) == nil && PageFinder(index:index) { _ in nil }.find(PaperShot(right)) == nil)
+    // Entre deux mots, celui déjà montré reste. Bien au milieu du suivant, il change.
+    let line = prints[2 * 604 + 386]!, k = (0..<line.frames.count - 1).first { line.frames[$0].midY == line.frames[$0 + 1].midY && line.frames[$0 + 1].width > 40 }!
+    let left = line.frames[k + 1], edge = Spot(Double(left.maxX) - 1,Double(left.midY)), center = Spot(Double(left.midX),Double(left.midY))
+    precondition(line.word(at:edge) == line.words[k + 1] && line.word(at:edge,keeping:line.words[k]) == line.words[k])
+    precondition(line.word(at:center,keeping:line.words[k]) == line.words[k + 1] && line.word(at:Spot(-40,300)) == nil)
+    #if canImport(CoreGraphics)
+    // Les pages dessinées par iOS ont leurs lettres à la même place que celles de l’index.
+    let drawn = PagePrints(folder)!, scale = 450 / Double(PagePrint.width)
+    let flat = Projection(m:[scale,0,scale / 2,0,scale,scale / 2,0,0,1])
+    for (sheet,paper) in prints {
+        let page = drawn.page(sheet)!, sight = PageSight(sheet:sheet,anchor:sheet,support:0,toPage:flat,toPhoto:flat.inverse!,marks:[])
+        var same = 0
+        for frame in paper.frames {
+            guard let found = PageFinder.compare(frame,sight,page.ink,paper.ink) else { continue }
+            let gap: Spot = flat.apply(found.place) - Spot(Double(frame.midX),Double(frame.midY))
+            if found.agreement > 0.8 && gap.square < 4 { same += 1 }
+        }
+        precondition(page.words == paper.words && same > paper.frames.count * 9 / 10)
+    }
+    #endif
 
     // Un mot compte quand il reste montré. Retirer le doigt permet de montrer de nouveau le même.
-    var hand = Pointing<Position>()
-    precondition(hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == word && hand.see(word) == nil)
-    precondition(hand.see(.start) == nil && hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == nil)
-    precondition(hand.see(nil) == nil && hand.see(nil) == nil && hand.see(nil) == nil)
-    precondition(hand.see(word) == nil && hand.see(word) == nil && hand.see(word) == word)
-    precondition((0..<3).map { _ in hand.see(.start) } == [nil,nil,.start])
-    // Index tendu, replié, ou à peine visible.
-    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(100,140),knuckle:Spot(100,190)) == Spot(100,86))
-    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(140,100),knuckle:Spot(100,110)) == nil)
-    precondition(Finger.aim(tip:Spot(100,100),joint:Spot(100,108),knuckle:Spot(100,118)) == nil)
+    var finger = Pointing<Position>()
+    precondition(finger.see(word) == nil && finger.see(word) == nil && finger.see(word) == word && finger.see(word) == nil)
+    precondition(finger.see(.start) == nil && finger.see(word) == nil && finger.see(word) == nil && finger.see(word) == nil)
+    precondition(finger.see(nil) == nil && finger.current == word && finger.see(nil) == nil && finger.see(nil) == nil && finger.current == nil)
+    precondition(finger.see(word) == nil && finger.see(word) == nil && finger.see(word) == word)
+    precondition((0..<3).map { _ in finger.see(.start) } == [nil,nil,.start])
     // De l’image à l’écran et retour, sur un petit et un grand iPhone.
     for size in [CGSize(width:375,height:343),CGSize(width:402,height:550),CGSize(width:440,height:632)] {
         let frame = PaperFrame(size:size)
@@ -2135,5 +2196,5 @@ do {
     // Réduire l’image de moitié ignore le reste de chaque ligne.
     let grid: [UInt8] = [10,20,30,40,99, 30,40,50,60,99, 0,0,255,255,99, 0,1,255,255,99]
     precondition(GrayImage(halving:grid,width:4,height:4,stride:5).pixels == [25,45,0,255])
-    print("OK — Moushaf papier, \(index.count) empreintes, page, mot, livre ouvert, doigt et cadrage")
+    print("OK — Moushaf papier, \(index.count) empreintes, page, mot, livre ouvert, doigt, ombre et cadrage")
 }
