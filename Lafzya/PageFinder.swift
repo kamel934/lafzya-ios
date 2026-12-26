@@ -96,7 +96,11 @@ struct GrayImage {
         let calm = paper.indices.map { i -> Float in
             let r = i / columns, c = i % columns
             var near: [Float] = []
-            for y in max(0, r - 1)...min(rows - 1, r + 1) { near += paper[(y * columns + max(0, c - 1))...(y * columns + min(columns - 1, c + 1))] }
+            let from = max(0, c - 1), to = min(columns - 1, c + 1)
+            for y in max(0, r - 1)...min(rows - 1, r + 1) {
+                let row = y * columns
+                for x in from...to { near.append(paper[row + x]) }
+            }
             let mean = near.reduce(0, +) / Float(near.count), clear = near.filter { $0 >= mean }
             return max(least, clear.reduce(0, +) / Float(clear.count))
         }
@@ -115,7 +119,8 @@ struct GrayImage {
                 for x in 0..<w {
                     let (c, g) = xs[x], light = line[c] * (1 - g) + line[c + 1] * g
                     // Un peu plus que blanc : le grain du papier disparaît.
-                    out[y * w + x] = UInt8(min(255, Float(pixels[y * w + x]) * 266 / light))
+                    let clear: Float = Float(pixels[y * w + x]) * 266 / light
+                    out[y * w + x] = UInt8(min(255, clear))
                 }
             }
             count = w * h
@@ -754,9 +759,11 @@ struct PageFinder {
                         var p = start + under * Double(y)
                         for x in 0..<w {
                             let u = max(0, min(Double(image.width - 2), p.x)), v = max(0, min(Double(image.height - 2), p.y))
-                            let c = Int(u), r = Int(v), fx = Int32((u - Double(c)) * 256), fy = Int32((v - Double(r)) * 256), i = r * image.width + c
-                            let top = Int32(px[i]) &* (256 &- fx) &+ Int32(px[i + 1]) &* fx, low = Int32(px[i + image.width]) &* (256 &- fx) &+ Int32(px[i + image.width + 1]) &* fx
-                            out[y * w + x] = (top &* (256 &- fy) &+ low &* fy) >> 16
+                            let c = Int(u), r = Int(v), fx = Int32((u - Double(c)) * 256), fy = Int32((v - Double(r)) * 256)
+                            let i = r * image.width + c, j = i + image.width, gx: Int32 = 256 &- fx, gy: Int32 = 256 &- fy
+                            let a = Int32(px[i]), b = Int32(px[i + 1]), d = Int32(px[j]), e = Int32(px[j + 1])
+                            let top: Int32 = a &* gx &+ b &* fx, low: Int32 = d &* gx &+ e &* fx
+                            out[y * w + x] = (top &* gy &+ low &* fy) >> 16
                             p += right
                         }
                     }
@@ -788,7 +795,8 @@ struct PageFinder {
                         }
                         let spread = Double(square) - Double(sum) * Double(sum) / Double(size)
                         // Sans relief, il n’y a pas de lettres : un doigt ou une marge.
-                        let r = spread > 9 * Double(size) ? (Double(both) - Double(sum) * rest / Double(size)) / (spread * power).squareRoot() : 0
+                        let shared: Double = Double(both) - Double(sum) * rest / Double(size)
+                        let r: Double = spread > 9 * Double(size) ? shared / (spread * power).squareRoot() : 0
                         if r > best { best = r; at = Spot(Double(sx - aside), Double(sy - above)) }
                     }
                 }
