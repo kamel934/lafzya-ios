@@ -84,7 +84,7 @@ struct LexicalResults: View {
                                 Text(row.arabic).font(.custom(Typeface.hafs, fixedSize: 28))
                             }.foregroundStyle(palette.accent)
                         }
-                        Text(row.passage).font(.custom(Typeface.hafs, fixedSize: 23))
+                        Text(row.passage).font(.custom(Typeface.hafs, fixedSize: 23)).multilineTextAlignment(.trailing)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         meaning(row.meaning, palette).font(.system(.subheadline, design: .serif)).lineSpacing(3)
                     }.padding(.vertical, 6).contentShape(Rectangle())

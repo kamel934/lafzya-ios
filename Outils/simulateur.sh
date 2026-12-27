@@ -167,6 +167,9 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture VersetSaute -PageTest -Suivi -VersetSaute
     capture SansTajwid -PageTest -Suivi -VersetSaute -SansTajwid
     capture Masque -PageTest -Suivi -Voile
+    capture MotsDevoiles -PageTest -Suivi -Voile -Ala -SansErreur -Devoile
+    capture MotsDevoilesPlein -PageTest -Suivi -Voile -Ala -SansErreur -Devoile -Plein
+    capture MotsDevoilesNuit -PageTest -Suivi -Voile -Ala -SansErreur -Devoile -Nuit
     capture SansFrancais -reader.translateWhileReciting NO -PageTest -Suivi
     capture Reglages -reader.translateWhileReciting NO -PageTest -Reglages
     capture Devoiler -PageTest -Masque

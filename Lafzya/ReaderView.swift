@@ -42,6 +42,16 @@ import AVFAudio
             let insets = expanded ? safeInsets : area.safeAreaInsets
             readingSurface
                 .padding(.top,insets.top)
+                // En plein écran, les repères prennent la place de l’heure.
+                .overlay(alignment:.top) {
+                    PageCaption(palette:palette,shown:expanded,animation:chromeAnimation) {
+                        Text(reader.reading.chapter.name)
+                        Spacer(minLength:0)
+                        Text(verbatim:"Juz \(reader.section.juz)")
+                        Text(verbatim:"Hizb \(reader.section.hizb)")
+                    }
+                    .padding(.bottom,5).frame(height:insets.top,alignment:.bottom)
+                }
                 .padding(.bottom,ReaderLayout.margin(bottom:insets.bottom))
                 .ignoresSafeArea(.container,edges:.vertical)
                 .onChange(of:area.safeAreaInsets,initial:true) { _, value in
@@ -90,6 +100,11 @@ import AVFAudio
                 if let draft = reader.marker { MarkerControls(reader:reader,draft:draft) }
                 else { dock }
             }.modifier(ReaderChrome(hidden:expanded,animation:chromeAnimation))
+            PageCaption(palette:palette,shown:expanded,animation:chromeAnimation) {
+                Spacer(minLength:0)
+                Text(verbatim:"\(reader.page)").accessibilityLabel("Page \(reader.page)")
+            }
+            .padding(.top,14).frame(height:ReaderLayout.dock,alignment:.top)
             if expanded {
                 Color.clear.frame(height:ReaderLayout.dock).contentShape(Rectangle())
                     .onTapGesture { setFullScreen(false) }
@@ -295,9 +310,13 @@ import AVFAudio
                 }
                 if args.contains("-Voile") {
                     reader.study.maskDuringRecitation(at:reader.position,in:reader.reading)
+                    if args.contains("-Devoile") { for _ in 0..<4 { reader.disclose(.word) } }
                 }
                 if args.contains("-Fin") { reader.study.finishSession(in:reader.corpus.mushaf) }
                 else { voice.simulateLock() }
+                if args.contains("-Plein") {
+                    Task { try? await Task.sleep(for:.seconds(1)); setFullScreen(true) }
+                }
                 if args.contains("-HistoriqueSourate") { historyChapter = reader.reading.chapter }
             } else if !args.contains("-Tourner") {
                 reader.select(reader.position, focusWord:true)
@@ -418,6 +437,30 @@ private struct ReaderChrome: ViewModifier {
     }
 }
 
+// Sourate, juz, hizb et page, en petit, là où l’écran est déjà vide. La page ne bouge pas.
+private struct PageCaption<Content: View>: View {
+    let palette: Palette
+    let shown: Bool
+    let animation: Animation?
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        HStack(spacing:16) { content() }
+            .font(.system(size:13,weight:.medium)).monospacedDigit().lineLimit(1)
+            .foregroundStyle(palette.bar.soft)
+            .padding(.horizontal,22)
+            .opacity(shown ? 1 : 0)
+            .animation(animation,value:shown)
+            .allowsHitTesting(false)
+            .accessibilityElement(children:.combine)
+            .accessibilityHidden(!shown)
+    }
+}
+
+enum PageInk {
+    // Le brun des mots dévoilés, plus calme que le rouge des erreurs.
+    static func peeked(night: Bool) -> Int { night ? 0xD2AE8A : 0x98694A }
+}
+
 private struct PrintedPage: UIViewRepresentable {
     let reader: Reader
     let number: Int
@@ -472,9 +515,12 @@ private struct PrintedPage: UIViewRepresentable {
 private final class Paper: UIView {
     var page: CGPDFPage?
     var night = false
+    // Blanc ajouté entre les lignes, en points de la page.
+    var lead: CGFloat = 0 { didSet { if lead != oldValue { setNeedsDisplay() } } }
+    private var number = 0
+    private var regions: [WordRegion] = []
     private var highlightPage = 0
     private var highlights: [PassageMark] = []
-    private var bands: [(MarkerTone,CGRect)] = []
 
     func setHighlights(_ all:[PassageMark], excluding edited:UUID?, regions:[WordRegion], number:Int) {
         guard let first = regions.first?.position, let last = regions.last?.position else { return }
@@ -482,27 +528,75 @@ private final class Paper: UIView {
         guard highlightPage != number || here != highlights else { return }
         highlightPage = number
         highlights = here
-        bands = here.flatMap { passage in
-            WordRegion.markerBands(for:passage,on:number,regions:regions).map { (passage.tone,$0) }
-        }
+        self.regions = regions
+        self.number = number
         setNeedsDisplay()
     }
 
-    private var current: [CGRect] = []
-    private var previous: [CGRect] = []
+    private var inks: [Position:ErrorMarks.Ink] = [:]
 
     func setErrors(_ errors: ErrorMarks, regions: [WordRegion], number: Int) {
-        var red: [CGRect] = [], rose: [CGRect] = []
+        self.regions = regions
+        self.number = number
+        var here: [Position:ErrorMarks.Ink] = [:]
         for region in regions {
-            guard let ink = errors.ink(at: region.position) else { continue }
-            // Inclure les signes vocaliques sans atteindre la ligne voisine.
-            let frame = region.rect(page:number).insetBy(dx:-1, dy:-2.5)
-            if ink == .current { red.append(frame) } else { rose.append(frame) }
+            if let ink = errors.ink(at:region.position) { here[region.position] = ink }
         }
-        guard current != red || previous != rose else { return }
-        current = red
-        previous = rose
+        guard inks != here else { return }
+        inks = here
         setNeedsDisplay()
+    }
+
+    // La palette de nuit est inversée après composition de la page.
+    private func color(_ ink: ErrorMarks.Ink) -> CGColor {
+        switch ink {
+        case .current: return UIColor(rgb:night ? 0x008782 : 0xCC1633).cgColor
+        case .previous: return UIColor(rgb:night ? 0x1A655D : 0xC4616F).cgColor
+        case .peeked: return UIColor(rgb:night ? 0xFFFFFF - PageInk.peeked(night:true) : PageInk.peeked(night:false)).cgColor
+        }
+    }
+
+    // Les lignes s’écartent sans changer de dessin : la feuille est tracée une fois,
+    // puis chaque ligne est posée plus bas, au pixel près.
+    private func drawSheet(_ page: CGPDFPage, in ctx: CGContext, scale: CGFloat) {
+        guard lead > 0 else { drawVector(page,in:ctx,scale:scale); return }
+        let density = contentScaleFactor, unit = scale * density
+        let width = Int((bounds.width * density).rounded(.up)), height = Int((Mushaf.size.height * unit).rounded(.up))
+        guard let space = CGColorSpace(name:CGColorSpace.sRGB),
+              let sheet = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,space:space,
+                                    bitmapInfo:CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { drawRows(page,in:ctx,scale:scale); return }
+        sheet.translateBy(x:0,y:CGFloat(height) - Mushaf.size.height * unit)
+        sheet.scaleBy(x:unit,y:unit)
+        sheet.drawPDFPage(page)
+        guard let image = sheet.makeImage() else { drawRows(page,in:ctx,scale:scale); return }
+        for row in 1...15 {
+            let top = (Mushaf.cut(after:row - 1) * unit).rounded()
+            let bottom = row == 15 ? CGFloat(height) : (Mushaf.cut(after:row) * unit).rounded()
+            guard let line = image.cropping(to:CGRect(x:0,y:top,width:CGFloat(width),height:bottom - top)) else { continue }
+            let shift = (lead * CGFloat(row - 1) * unit).rounded()
+            UIImage(cgImage:line,scale:density,orientation:.up).draw(at:CGPoint(x:0,y:(top + shift) / density))
+        }
+    }
+
+    private func drawVector(_ page: CGPDFPage, in ctx: CGContext, scale: CGFloat) {
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: Mushaf.size.height * scale)
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.drawPDFPage(page)
+        ctx.restoreGState()
+    }
+
+    // Même résultat sans image intermédiaire, si la mémoire manque.
+    private func drawRows(_ page: CGPDFPage, in ctx: CGContext, scale: CGFloat) {
+        for row in 1...15 {
+            let top = Mushaf.cut(after:row - 1) * scale, bottom = Mushaf.cut(after:row) * scale
+            ctx.saveGState()
+            ctx.translateBy(x:0,y:lead * CGFloat(row - 1) * scale)
+            ctx.clip(to:CGRect(x:0,y:top,width:bounds.width,height:bottom - top))
+            drawVector(page,in:ctx,scale:scale)
+            ctx.restoreGState()
+        }
     }
 
     override func draw(_ rect: CGRect) {
@@ -516,6 +610,9 @@ private final class Paper: UIView {
         // Poser les couleurs sur le papier avant de tracer les lettres et les erreurs.
         ctx.saveGState()
         ctx.scaleBy(x:scale,y:scale)
+        let bands = highlights.flatMap { passage in
+            WordRegion.markerBands(for:passage,on:number,regions:regions,lead:lead).map { (passage.tone,$0) }
+        }
         for (tone,band) in bands {
             let fill = tone.ink
             if night {
@@ -528,22 +625,21 @@ private final class Paper: UIView {
         ctx.restoreGState()
         // Isoler les tracés vectoriels du papier. SourceAtop conserve leur alpha,
         // y compris les bords lissés, et remplace aussi les couleurs du tajwid.
-        let tint = !current.isEmpty || !previous.isEmpty
+        let tint = !inks.isEmpty
         if tint { ctx.beginTransparencyLayer(auxiliaryInfo:nil) }
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: bounds.height)
-        ctx.scaleBy(x: scale, y: -scale)
-        ctx.drawPDFPage(page)
-        ctx.restoreGState()
+        drawSheet(page,in:ctx,scale:scale)
         if tint {
             ctx.saveGState()
             ctx.scaleBy(x:scale,y:scale)
             ctx.setBlendMode(.sourceAtop)
-            // La palette de nuit est inversée après composition de la page.
-            ctx.setFillColor(UIColor(rgb:night ? 0x1A655D : 0xC4616F).cgColor)
-            for frame in previous { ctx.fill(frame) }
-            ctx.setFillColor(UIColor(rgb:night ? 0x008782 : 0xCC1633).cgColor)
-            for frame in current { ctx.fill(frame) }
+            // Les erreurs de la séance passent en dernier, au-dessus des mots voisins.
+            for ink in [ErrorMarks.Ink.previous,.peeked,.current] {
+                ctx.setFillColor(color(ink))
+                for region in regions where inks[region.position] == ink {
+                    // Inclure les signes vocaliques sans atteindre la ligne voisine.
+                    ctx.fill(region.rect(page:number,lead:lead).insetBy(dx:-1,dy:-2.5))
+                }
+            }
             ctx.restoreGState()
             ctx.endTransparencyLayer()
         }
@@ -560,6 +656,7 @@ private final class Paper: UIView {
 
 private final class Marks: UIView {
     var number = 0
+    var lead: CGFloat = 0
     var regions: [WordRegion] = []
     var words: [Word] = []
     var selection: Position?
@@ -576,7 +673,7 @@ private final class Marks: UIView {
         let color = selection.tone.ink
         color.withAlphaComponent(night ? 0.30 : 0.32).setFill()
         color.withAlphaComponent(0.95).setStroke()
-        for rect in WordRegion.markerBands(for:selection,on:number,regions:regions) {
+        for rect in WordRegion.markerBands(for:selection,on:number,regions:regions,lead:lead) {
             let path = UIBezierPath(roundedRect:rect.insetBy(dx:-0.6,dy:-0.5),cornerRadius:5)
             path.fill()
             path.lineWidth = 1.4
@@ -595,7 +692,7 @@ private final class Marks: UIView {
             var lines: [CGRect] = []
             paperColor.setFill()
             for item in regions where hiddenWords.contains(item.position) {
-                let frame = item.rect(page: number)
+                let frame = item.rect(page: number, lead: lead)
                 ctx.fill(frame.insetBy(dx: -1.6, dy: -3))
                 if let last = lines.last, last.midY == frame.midY, last.minX - frame.maxX < 8 {
                     lines[lines.endIndex - 1] = last.union(frame)
@@ -611,18 +708,18 @@ private final class Marks: UIView {
         // Un gris bleuté discret : le verset choisi ou écouté, puis le mot suivi.
         if showVerse, let selection, !hiddenWords.contains(selection) {
             var excluded = hiddenWords
-            for item in regions where item.position.key == selection.key && flagged.ink(at:item.position) != nil {
+            for item in regions where item.position.key == selection.key && flagged.missed(at:item.position) {
                 excluded.insert(item.position)
             }
             UIColor(rgb: night ? 0xCFD6FA : 0x29446C).withAlphaComponent(night ? 0.14 : 0.075).setFill()
-            for band in WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: excluded) {
+            for band in WordRegion.verseBands(for: selection, on: number, regions: regions, hidden: excluded, lead: lead) {
                 UIBezierPath(roundedRect: band.insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
             }
         }
-        guard let word, !hiddenWords.contains(word), flagged.ink(at:word) == nil,
+        guard let word, !hiddenWords.contains(word), !flagged.missed(at:word),
               let area = regions.first(where: { $0.position == word }) else { return }
         UIColor(rgb: night ? 0xD7DEFC : 0x55698C).withAlphaComponent(night ? 0.27 : 0.20).setFill()
-        UIBezierPath(roundedRect: area.rect(page: number).insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
+        UIBezierPath(roundedRect: area.rect(page: number, lead: lead).insetBy(dx: -1, dy: -1), cornerRadius: 5).fill()
     }
 }
 
@@ -635,7 +732,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
     private let marks = Marks()
     private var atlas: Mushaf?
     private var previousSize = CGSize.zero
-    private var previousWindow = CGRect.zero
+    private var layout: PageLayout?
     private var failedSheet: Int?
     private lazy var turn = UIPanGestureRecognizer(target: self, action: #selector(dragPage(_:)))
     private var neighbour: UIView?
@@ -746,7 +843,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         failedSheet = nil
         if changed || maskChanged { rebuildAccessibility() }
         if moved && zoomScale > 1, let area = marks.regions.first(where: { $0.position == selection }) {
-            let target = area.rect(page: number)
+            let target = area.rect(page: number, lead: marks.lead)
             let scale = paper.bounds.width / Mushaf.size.width
             let local = target.applying(CGAffineTransform(scaleX: scale, y: scale))
             scrollRectToVisible(paper.convert(local, to: self).insetBy(dx: -10, dy: -10), animated: false)
@@ -755,15 +852,16 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard marks.number > 0, bounds.width > 0, bounds.height > 0 else { return }
-        let window = Mushaf.window(page: marks.number)
-        guard bounds.size != previousSize || previousWindow != window else { return }
+        guard let atlas, marks.number > 0, bounds.width > 0, bounds.height > 0 else { return }
+        let place = PageLayout(page: marks.number, edition: atlas.edition, available: bounds.size)
+        guard bounds.size != previousSize || layout != place else { return }
         clearTurn()
         previousSize = bounds.size
-        previousWindow = window
+        layout = place
+        paper.lead = place.lead
+        marks.lead = place.lead
         setZoomScale(1, animated: false)
-        let size = Mushaf.size
-        let ratio = Mushaf.fit(page: marks.number, available: bounds.size)
+        let window = place.window, size = place.size, ratio = place.scale
         canvas.frame = CGRect(x: 0, y: 0, width: window.width * ratio, height: window.height * ratio)
         // Seul le blanc extérieur sort de la fenêtre. La page et toutes ses zones restent solidaires.
         paper.frame = CGRect(x: -window.minX * ratio, y: -window.minY * ratio,
@@ -819,7 +917,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
               canvas.bounds.contains(gesture.location(in:canvas)) else { return nil }
         let loc = gesture.location(in:paper)
         let factor = Mushaf.size.width / paper.bounds.width
-        return atlas?.hit(CGPoint(x:loc.x * factor,y:loc.y * factor), on:marks.number)
+        return atlas?.hit(CGPoint(x:loc.x * factor,y:loc.y * factor), on:marks.number, lead:marks.lead)
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
@@ -879,15 +977,16 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
         next.isUserInteractionEnabled = false
         next.accessibilityElementsHidden = true
         next.backgroundColor = paper.night ? .black : .white
-        let window = Mushaf.window(page: number)
-        let ratio = Mushaf.fit(page: number, available: bounds.size)
+        let place = PageLayout(page: number, edition: atlas.edition, available: bounds.size)
+        let window = place.window, ratio = place.scale
         let crop = UIView(frame: CGRect(x: (bounds.width - window.width * ratio) / 2,
                                         y: (bounds.height - window.height * ratio) / 2,
                                         width: window.width * ratio, height: window.height * ratio))
         crop.clipsToBounds = true
         let preview = Paper(frame: CGRect(x: -window.minX * ratio, y: -window.minY * ratio,
-                                           width: Mushaf.size.width * ratio, height: Mushaf.size.height * ratio))
+                                           width: place.size.width * ratio, height: place.size.height * ratio))
         preview.page = page
+        preview.lead = place.lead
         preview.night = paper.night
         preview.setErrors(marks.flagged, regions:atlas.pages[number - 1], number:number)
         crop.addSubview(preview)
@@ -898,6 +997,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
             mask.backgroundColor = .clear
             mask.isOpaque = false
             mask.number = number
+            mask.lead = place.lead
             mask.regions = atlas.pages[number - 1]
             if masked { mask.hiddenWords = Set(mask.regions.map(\.position)) }
             mask.draft = marks.draft
@@ -980,7 +1080,7 @@ private final class PageViewport: UIScrollView, UIScrollViewDelegate {
             element.accessibilityLabel = word.arabic
             element.accessibilityLanguage = "ar"
             element.accessibilityTraits = .button
-            element.accessibilityFrameInContainerSpace = area.rect(page: marks.number)
+            element.accessibilityFrameInContainerSpace = area.rect(page: marks.number, lead: marks.lead)
                 .applying(CGAffineTransform(scaleX: factor, y: factor))
             element.action = { [weak self] in self?.selectWord?(area.position) }
             return element

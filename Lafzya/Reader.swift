@@ -18,6 +18,7 @@ enum ReaderLine: Equatable {
         var masked = false, exam = false
         var recognized = false
         var translation = false, away = false, outcome = false
+        var direct = false
     }
 
     // Du plus urgent au plus calme. Une page cachée ne laisse jamais passer la traduction.
@@ -29,7 +30,8 @@ enum ReaderLine: Equatable {
         else if now.undo { self = .undo }
         else if now.note { self = .note }
         else if now.masked && !now.exam { self = .hidden }
-        else if live && !now.recognized && now.microphone != .stopping {
+        // Pendant une récitation, la barre reste calme. Seule la traduction en direct dit où elle en est.
+        else if now.direct && live && !now.recognized && now.microphone != .stopping {
             self = now.microphone == .preparing ? .preparing : now.microphone == .ambiguous ? .ambiguous : .searching
         }
         else if now.translation && !now.masked && !now.exam { self = .translation }
@@ -434,15 +436,15 @@ enum ReaderLine: Equatable {
 }
 
 extension WordRegion {
-    static func verseBands(for selection: Position, on page: Int, regions: [WordRegion], hidden: Set<Position>) -> [CGRect] {
-        bands(on:page,regions:regions) { $0.key == selection.key && !hidden.contains($0) }
+    static func verseBands(for selection: Position, on page: Int, regions: [WordRegion], hidden: Set<Position>, lead: CGFloat = 0) -> [CGRect] {
+        bands(on:page,regions:regions,lead:lead) { $0.key == selection.key && !hidden.contains($0) }
     }
 
-    static func markerBands(for mark:PassageMark, on page:Int, regions:[WordRegion]) -> [CGRect] {
-        bands(on:page,regions:regions) { mark.contains($0) }
+    static func markerBands(for mark:PassageMark, on page:Int, regions:[WordRegion], lead:CGFloat = 0) -> [CGRect] {
+        bands(on:page,regions:regions,lead:lead) { mark.contains($0) }
     }
 
-    private static func bands(on page:Int, regions:[WordRegion], include:(Position)->Bool) -> [CGRect] {
+    private static func bands(on page:Int, regions:[WordRegion], lead:CGFloat, include:(Position)->Bool) -> [CGRect] {
         var result: [CGRect] = []
         var previousRow: Int?
         for item in regions {
@@ -450,7 +452,7 @@ extension WordRegion {
                 previousRow = nil
                 continue
             }
-            let frame = item.rect(page: page)
+            let frame = item.rect(page: page, lead: lead)
             if previousRow == item.row, let last = result.last {
                 result[result.count - 1] = last.union(frame)
             } else {

@@ -22,7 +22,7 @@ struct SessionReport: View {
                         .font(.system(.title2, design: .serif))
                     LabeledContent("Versets complets distincts", value: "\(report.completed.count)")
                     LabeledContent("Signalements", value: "\(report.errors.count)")
-                    if !report.exam { LabeledContent("Mots avec indice", value: "\(report.hints.count)") }
+                    if !report.exam { LabeledContent("Mots dévoilés", value: "\(report.hints.count)") }
                 } header: { Text(report.date.formatted(date: .abbreviated, time: .shortened)) }
                 if let day = reader.course.today, day.total > 0 {
                     Button { reader.panel = .planning } label: {

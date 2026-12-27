@@ -2,7 +2,7 @@
 
 Lafzya est un lecteur du Coran en SwiftUI. Les pages des éditions de Médine 1441H, 1421H et 1405H conservent leurs lignes. Un appui long affiche le verset en français et met en évidence le sens du mot sélectionné. Toucher ce mot dans la phrase ouvre sa fiche : son sens dans le verset, sa nature, sa racine et les autres passages où il apparaît.
 
-Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le micro lance la récitation. Le maintenir permet de choisir entre écouter un récitateur, réciter, tester sa mémorisation et traduire en direct. **Options** regroupe notamment l’accueil, le tafsir, le programme, le vocabulaire et les réglages.
+Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le micro lance la récitation. Le maintenir permet de choisir entre écouter un récitateur, réciter, tester sa mémorisation et traduire en direct. Un mot dévoilé reste en brun sur la page et compte comme une erreur dans le taux. En plein écran, la sourate, le juz, le hizb et le numéro de page restent affichés en petit. **Options** regroupe notamment l’accueil, le tafsir, le programme, le vocabulaire et les réglages.
 
 **Traduire en direct** suit la voix d’un imam, d’une radio ou d’une vidéo lue par un autre appareil. L’app retrouve le verset, tourne la page et allume le français mot à mot. **Moushaf papier** reconnaît à l’appareil photo une page d’un Moushaf de Médine de 604 pages et ouvre la fiche du mot montré du doigt, posé juste en dessous. Ces deux fonctions ont été essayées sur des prières et des photos simulées, pas encore en conditions réelles.
 

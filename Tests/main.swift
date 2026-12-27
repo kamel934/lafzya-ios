@@ -86,13 +86,16 @@ for (i, regions) in atlas.pages.enumerated() {
     precondition(reader.page == page && reader.position == regions[0].position)
     let content = try reader.pageWords()
     precondition(content.count == regions.count)
-    let crop = Mushaf.window(page: page)
-    precondition(CGRect(origin: .zero, size: Mushaf.size).contains(crop))
     for (width, height, top, bottom) in screens {
         // Une seule place par écran. Ni le micro ni la traduction n’entrent dans ce calcul.
         let available = ReaderLayout.page(in: CGSize(width: width, height: height), top: top, bottom: bottom)
         precondition(available.height + top + ReaderLayout.margin(bottom: bottom) + ReaderLayout.dock == height)
-        let scale = Mushaf.fit(page: page, available: available)
+        let place = PageLayout(page: page, edition: atlas.edition, available: available)
+        let scale = place.scale, crop = place.window, lead = place.lead
+        precondition(CGRect(origin: .zero, size: place.size).contains(crop))
+        // Le blanc laissé sous la page va entre les lignes, sans jamais la faire déborder.
+        precondition(lead >= 0 && lead <= PageLayout.mostLead && (page > 2 || lead == 0))
+        precondition(page <= 2 || lead == PageLayout.mostLead || crop.height * scale > available.height - 0.001)
         precondition(crop.width * scale <= available.width + 0.001)
         precondition(crop.height * scale <= available.height + 0.001)
         let old = min(width / 450, (height - top - bottom - 257) / 740)
@@ -100,11 +103,12 @@ for (i, regions) in atlas.pages.enumerated() {
         // Jamais plus petite qu’avec l’ancienne barre du haut, avec ou sans la traduction.
         for dock: CGFloat in [56, 144] {
             let before = height - top - ReaderLayout.margin(bottom: bottom) - 48 - dock
-            precondition(scale >= Mushaf.fit(page: page, available: CGSize(width: width, height: before)))
+            precondition(scale >= PageLayout(page: page, edition: atlas.edition, available: CGSize(width: width, height: before)).scale)
         }
         for area in regions {
-            let frame = area.rect(page: page)
+            let frame = area.rect(page: page, lead: lead)
             precondition(crop.contains(frame) && frame.maxY + 3.4 <= crop.maxY)
+            precondition(atlas.hit(CGPoint(x: frame.midX, y: frame.maxY), on: page, lead: lead) == area.position)
             let center = CGPoint(x: (frame.midX - crop.minX) * scale, y: (frame.midY - crop.minY) * scale)
             let source = CGPoint(x: center.x / scale + crop.minX, y: center.y / scale + crop.minY)
             precondition(frame.contains(source))
@@ -293,7 +297,7 @@ for edition in Edition.allCases {
     precondition(m.pages.flatMap { $0.map(\.position) } == ordered)
     for (i, regions) in m.pages.enumerated() {
         let n = i + 1
-        let box = Mushaf.window(page:n)
+        let box = Mushaf.window(page:n,edition:edition)
         for area in regions {
             let frame = area.rect(page:n)
             precondition(box.contains(frame) && m.page(of:area.position) == n)
@@ -1661,15 +1665,136 @@ do {
 }
 print("OK — dernier mot au micro, indices, retour en arrière, changement de mode, exercice et arrêt.")
 
+// Un mot dévoilé compte comme une erreur : dans le nombre, la moyenne, le taux, le bilan et l’historique.
+do {
+    let store = UserDefaults(suiteName:"mots-devoiles")!
+    store.removePersistentDomain(forName:"mots-devoiles")
+    let study = Study(defaults:store,corpus:corpus)
+    let book = try corpus.read(87)
+    func at(_ verse:Int,_ index:Int) -> Position { Position(chapter:87,verse:verse,index:index) }
+    func recite(_ verse:Int,_ words:Range<Int>) { for i in words { study.follow(at(verse,i),spanStart:nil,in:book) } }
+    let size = book.verse(1).words.count
+    study.mask(true,at:at(1,0))
+    study.begin(at:at(1,0))
+    recite(1,0..<2)
+    precondition(study.visibleSessionErrors == 0 && study.sessionMetrics(in:atlas)?.percent == 100)
+    study.reveal(.word,in:book)
+    precondition(study.visibleSessionErrors == 1 && study.peeked == [at(1,2)])
+    let one = study.sessionMetrics(in:atlas)!
+    precondition(one.errors == 1 && one.correct == 2 && one.evaluated == 3 && one.errorsPerPage > 0)
+    // Le réciter ensuite ne rend pas le point.
+    recite(1,2..<size)
+    precondition(study.visibleSessionErrors == 1 && study.sessionMetrics(in:atlas)?.correct == size - 1)
+    precondition(study.sessionMetrics(in:atlas)?.evaluated == size)
+    let marks = study.errorMarks(show:true)
+    precondition(marks.ink(at:at(1,2)) == .peeked && marks.ink(at:at(1,1)) == nil && !marks.missed(at:at(1,2)))
+    precondition(study.errorMarks(show:false).ink(at:at(1,2)) == nil)
+    // Dévoilé puis mal récité : une seule erreur, en rouge.
+    study.check(id:"same",state:"confirmed",at:at(1,2),kind:.wrong)
+    precondition(study.visibleSessionErrors == 1 && study.sessionMetrics(in:atlas)?.errors == 1)
+    precondition(study.errorMarks(show:true).ink(at:at(1,2)) == .current && study.errorMarks(show:true).missed(at:at(1,2)))
+    study.check(id:"same",state:"resolved",at:at(1,2),kind:.wrong)
+    precondition(study.visibleSessionErrors == 1 && study.errorMarks(show:true).ink(at:at(1,2)) == .peeked)
+    // Un verset entier compte autant d’erreurs que de mots dévoilés.
+    study.reveal(.verse,in:book)
+    let second = book.verse(2).words.count
+    precondition(study.visibleSessionErrors == 1 + second && study.peeked.count == 1 + second)
+    // Un verset sauté ne compte pas deux fois.
+    study.check(id:"skip",state:"confirmed",at:at(2,0),kind:.skipped)
+    precondition(study.visibleSessionErrors == 2 && study.sessionMetrics(in:atlas)?.errors == 2)
+    study.check(id:"skip",state:"resolved",at:at(2,0),kind:.skipped)
+    // Montrer puis cacher les versets n’efface pas ce qui a été compté.
+    study.mask(false,at:at(2,0))
+    precondition(study.visibleSessionErrors == 1 + second && study.peeked.count == 1 + second)
+    let live = study.liveSummary(for:87,in:atlas)!
+    precondition(live.count == 1 + second && live.peeked.count == 1 + second && live.errors.isEmpty)
+    precondition(live.verses == [1,2] && live.score?.precisionPercent == study.sessionMetrics(in:atlas)?.precisionPercent)
+    precondition(study.finishSession(in:atlas) && study.outcome?.errors == 1 + second)
+    // Le brun reste sous le bilan, comme le rouge, puis s’efface avec la séance suivante.
+    precondition(study.errorMarks(show:true).ink(at:at(1,2)) == .peeked)
+    let saved = study.chapterHistory(87,in:atlas).last!
+    precondition(saved.count == live.count && saved.peeked == live.peeked && saved.score?.correct == live.score?.correct)
+    study.begin(at:at(3,0))
+    precondition(study.peeked.isEmpty && study.errorMarks(show:true).peeked.isEmpty)
+    study.finishSession()
+
+    // Micro ouvert mais rien de récité : aucun taux. Le verset dévoilé compte dès que la voix est reconnue.
+    study.mask(true,at:at(4,0))
+    study.begin(at:at(4,0))
+    study.reveal(.verse,in:book)
+    precondition(study.sessionMetrics(in:atlas) == nil && !study.peeked.isEmpty)
+    recite(5,0..<1)
+    precondition(study.visibleSessionErrors == book.verse(4).words.count)
+    study.finishSession()
+    // Dévoilé avant le micro, un autre verset que celui récité n’est qu’un repère.
+    study.mask(true,at:at(4,0))
+    study.reveal(.verse,in:book)
+    precondition(study.peeked.count == book.verse(4).words.count)
+    study.begin(at:at(5,0))
+    precondition(study.peeked.count == book.verse(4).words.count)
+    recite(5,0..<1)
+    precondition(study.visibleSessionErrors == 0 && study.peeked.isEmpty)
+    study.finishSession()
+    // Le même verset, dévoilé puis récité, compte.
+    study.mask(true,at:at(4,0))
+    study.reveal(.word,in:book)
+    study.begin(at:at(4,0))
+    recite(4,0..<2)
+    precondition(study.visibleSessionErrors == 1 && study.peeked == [at(4,0)])
+    // Un passage reconnu ailleurs repart de zéro.
+    study.finishSession()
+    study.mask(true,at:at(4,0))
+    study.begin(at:at(4,0))
+    study.reveal(.word,in:book)
+    recite(10,0..<1)
+    precondition(study.visibleSessionErrors == 0 && study.peeked.isEmpty)
+    study.finishSession()
+    // Les relevés d’avant la 0.3.27 gardent leur note.
+    var old = Attempt()
+    old.spoken = [at(1,0),at(1,1)]
+    old.hints = [at(1,1):2]
+    let log = ChapterLog(chapter:87,attempt:old)
+    var fields = try JSONSerialization.jsonObject(with:JSONEncoder().encode(log)) as! [String:Any]
+    precondition(log.summary(in:atlas,issues:[:])?.score?.precisionPercent == 50)
+    precondition(fields.removeValue(forKey:"peeked") != nil)
+    let earlier = try JSONDecoder().decode(ChapterLog.self,from:JSONSerialization.data(withJSONObject:fields))
+    precondition(earlier.summary(in:atlas,issues:[:])?.score?.precisionPercent == 100)
+    store.removePersistentDomain(forName:"mots-devoiles")
+}
+print("OK — mots dévoilés comptés, en brun, sans doublon, dans le bilan et l’historique.")
+
+// La page agrandie : lignes écartées seulement dans le blanc, même page dans tous les cas.
+do {
+    let mine = PageLayout(page:591,edition:.madani1441,available:ReaderLayout.page(in:CGSize(width:440,height:956),top:62,bottom:34))
+    precondition(mine.lead == PageLayout.mostLead)
+    // Le texte occupe 96 % de la largeur et chaque ligne avance de 49 points au lieu de 46.
+    precondition(417.5 * mine.scale / 440 > 0.96 && (46 + mine.lead) * mine.scale / 440 * 402 > 44.77)
+    precondition(PageLayout(page:591,edition:.madani1405,available:CGSize(width:440,height:772)).lead == 0)
+    precondition(PageLayout(page:1,edition:.madani1441,available:CGSize(width:440,height:772)).lead == 0)
+    // Écran trop court : aucune ligne ne s’écarte.
+    precondition(PageLayout(page:591,edition:.madani1441,available:CGSize(width:800,height:600)).lead == 0)
+    let regions = atlas.pages[590]
+    for region in regions {
+        let flat = region.rect(page:591), spread = region.rect(page:591,lead:3)
+        precondition(spread.minY - flat.minY == CGFloat(3 * (region.row - 1)) && spread.size == flat.size)
+        // Chaque mot reste dans sa bande, et sa bande touche la suivante sans la recouvrir.
+        precondition(flat.midY > Mushaf.cut(after:region.row - 1) && flat.midY < Mushaf.cut(after:region.row))
+        // Un doigt posé entre deux lignes choisit la plus proche.
+        precondition(atlas.hit(CGPoint(x:spread.midX,y:spread.minY - 4),on:591,lead:3) == region.position)
+    }
+    precondition(Mushaf.cut(after:0) == 0 && Mushaf.cut(after:15) == Mushaf.size.height)
+}
+print("OK — page agrandie, lignes écartées et zones tactiles.")
+
 // La barre du lecteur : un message à la fois, et jamais la traduction sur une page cachée.
 do {
     let phases: [ListeningState] = [.off,.preparing,.searching,.ambiguous,.following,.stopping]
     var seen = Set<String>()
     for phase in phases {
-        for bits in 0..<1024 {
+        for bits in 0..<2048 {
             func on(_ i:Int) -> Bool { bits >> i & 1 == 1 }
             let now = ReaderLine.State(microphone:phase,interrupted:on(0),paused:on(1),flagged:on(2),undo:on(3),
-                                       note:on(4),masked:on(5),exam:on(6),recognized:on(7),translation:on(8),away:on(9),outcome:true)
+                                       note:on(4),masked:on(5),exam:on(6),recognized:on(7),translation:on(8),away:on(9),outcome:true,direct:on(10))
             var quiet = now
             quiet.outcome = false
             for state in [now,quiet] {
@@ -1685,13 +1810,20 @@ do {
                 if state.paused && phase != .off { precondition(line == .pause) }
                 // Un signalement ou une annulation passe devant la lecture, jamais l’inverse.
                 if state.flagged && !state.exam { precondition([.resume,.pause,.alert].contains(line)) }
+                if !state.direct { precondition(![.preparing,.searching,.ambiguous].contains(line)) }
                 if line == .progress { precondition(!state.undo && !state.note && (!state.masked || state.exam)) }
             }
         }
     }
     precondition(seen.count == 13)
     precondition(ReaderLine(.init()) == .progress)
-    precondition(ReaderLine(.init(microphone:.preparing)) == .preparing)
+    // Micro ouvert pour réciter, la barre n’annonce rien. En direct, elle dit où en est l’écoute.
+    for phase in [ListeningState.preparing,.searching,.ambiguous,.following,.stopping] {
+        precondition(ReaderLine(.init(microphone:phase)) == .progress)
+        precondition(ReaderLine(.init(microphone:phase,outcome:true)) == .progress)
+    }
+    precondition(ReaderLine(.init(microphone:.preparing,direct:true)) == .preparing)
+    precondition(ReaderLine(.init(microphone:.searching,direct:true)) == .searching)
     precondition(ReaderLine(.init(microphone:.following,recognized:true,translation:true)) == .translation)
     precondition(ReaderLine(.init(microphone:.searching,recognized:true,translation:true)) == .translation)
     precondition(ReaderLine(.init(microphone:.following,masked:true,recognized:true)) == .hidden)

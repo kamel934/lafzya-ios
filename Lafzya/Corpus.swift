@@ -268,9 +268,30 @@ struct WordRegion: Decodable {
     }
 
     // Repère en points dans la page 450 × 740, origine en haut à gauche.
-    func rect(page: Int) -> CGRect {
-        let center = CGFloat(row * 46 + (page <= 2 ? 161 : 0))
+    // `lead` : blanc ajouté entre deux lignes à l’écran. Une page de papier n’en a pas.
+    func rect(page: Int, lead: CGFloat = 0) -> CGRect {
+        let center = CGFloat(row * 46 + (page <= 2 ? 161 : 0)) + lead * CGFloat(row - 1)
         return CGRect(x: left, y: center - 20, width: right - left, height: 40)
+    }
+}
+
+// La place d’une page à l’écran. Elle ne dépend que de l’écran, jamais du micro ni de la traduction.
+struct PageLayout: Equatable {
+    static let mostLead: CGFloat = 3
+    let scale: CGFloat
+    let lead: CGFloat
+    let window: CGRect
+    var size: CGSize { CGSize(width: Mushaf.size.width, height: Mushaf.size.height + 14 * lead) }
+
+    // Une page plus large que haute pour son écran laisse du blanc en bas : il va entre les lignes.
+    init(page: Int, edition: Edition, available: CGSize) {
+        var crop = Mushaf.window(page: page, edition: edition)
+        scale = min(available.width / crop.width, available.height / crop.height)
+        // En 1405, quelques signes de deux lignes se chevauchent : ses lignes ne peuvent pas s’écarter.
+        let free = page <= 2 || edition == .madani1405 || scale <= 0 ? 0 : (available.height / scale - crop.height) / 14
+        lead = min(Self.mostLead, max(0, free))
+        crop.size.height += 14 * lead
+        window = crop
     }
 }
 
@@ -280,17 +301,19 @@ struct Mushaf {
     // Fenêtre de lecture, en coordonnées PDF depuis le coin supérieur gauche.
     // Les pages d'ouverture sont centrées. Un signe de la page 158 atteint x = 4.
     // Le cadrage est indépendant de la visibilité des commandes.
-    static func window(page: Int) -> CGRect {
+    static func window(page: Int, edition: Edition) -> CGRect {
         if page <= 2 { return CGRect(x: 53, y: 180, width: 345, height: 374) }
-        let left: CGFloat = page == 158 ? 0 : 6
-        return CGRect(x: left, y: 17, width: 449 - left, height: 703)
+        let left: CGFloat = page == 158 && edition == .madani1405 ? 0 : 8
+        return CGRect(x: left, y: 17, width: 442 - left, height: 703)
     }
 
-    static func fit(page: Int, available: CGSize) -> CGFloat {
-        let crop = window(page: page)
-        return min(available.width / crop.width, available.height / crop.height)
+    // Limites entre les quinze lignes. Sur toutes les feuilles de 1441 et de 1421, au moins un point
+    // reste blanc de chaque côté : écarter les lignes ne coupe aucun signe.
+    static func cut(after row: Int) -> CGFloat {
+        row <= 0 ? 0 : row >= 15 ? size.height : CGFloat(row * 46) + 23.6
     }
-      // Les 604 pages de nuit ont les mêmes tracés avec des couleurs adaptées à l’inversion.
+
+    // Les 604 pages de nuit ont les mêmes tracés avec des couleurs adaptées à l’inversion.
     static func sheet(page: Int, tajwid: Bool, night: Bool) -> Int {
         page + (tajwid && night ? 604 : 0)
     }
@@ -336,14 +359,14 @@ struct Mushaf {
 
     func page(of position: Position) -> Int? { lookup[position] }
 
-    func hit(_ point: CGPoint, on number: Int) -> Position? {
+    func hit(_ point: CGPoint, on number: Int, lead: CGFloat = 0) -> Position? {
         guard (1...pages.count).contains(number) else { return nil }
         // Un petit espace entre deux glyphes va au mot le plus proche, jamais à une autre ligne.
         var closest: Position?
         var best: CGFloat = 7
         for region in pages[number - 1] {
-            let frame = region.rect(page: number)
-            guard abs(frame.midY - point.y) < 23 else { continue }
+            let frame = region.rect(page: number, lead: lead)
+            guard abs(frame.midY - point.y) < 23 + lead / 2 else { continue }
             let distance = max(0, max(frame.minX - point.x, point.x - frame.maxX))
             if distance < best {
                 best = distance

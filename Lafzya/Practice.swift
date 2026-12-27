@@ -134,6 +134,8 @@ struct ChapterLog: Codable, Identifiable {
     let date: Date
     let spoken: [Int]
     let issueIDs: [String]
+    // Absent des relevés antérieurs à la version 0.3.27.
+    let peeked: [Int]?
     let evaluated: Bool
 
     init(chapter: Int, attempt: Attempt) {
@@ -143,6 +145,8 @@ struct ChapterLog: Codable, Identifiable {
         evaluated = attempt.evaluated
         spoken = attempt.spoken.filter { $0.chapter == chapter && $0.verse > 0 }
             .map { $0.verse * 1000 + $0.index }.sorted()
+        peeked = attempt.hints.keys.filter { $0.chapter == chapter && $0.verse > 0 }
+            .map { $0.verse * 1000 + $0.index }.sorted()
         issueIDs = attempt.errors.values.filter { $0.position.chapter == chapter && $0.position.verse > 0 }
             .sorted { $0.position.order < $1.position.order }.map(\.id)
     }
@@ -150,10 +154,11 @@ struct ChapterLog: Codable, Identifiable {
     func summary(in atlas: Mushaf, issues: [String:ReviewItem]) -> ChapterSummary? {
         let words = Set(spoken.map { Position(chapter:chapter,verse:$0 / 1000,index:$0 % 1000) })
         let errors = issueIDs.compactMap { issues[$0] }
-        let numbers = Set(words.map(\.verse) + errors.map { $0.position.verse }).sorted()
+        let hints = Study.unaided(Set((peeked ?? []).map { Position(chapter:chapter,verse:$0 / 1000,index:$0 % 1000) }),issues:errors)
+        let numbers = Set(words.map(\.verse) + errors.map { $0.position.verse } + hints.map(\.verse)).sorted()
         guard !numbers.isEmpty else { return nil }
-        let metrics = Study.measure(in:atlas,spoken:words,issues:errors)
-        return ChapterSummary(id:id,date:date,verses:numbers,errors:errors,
+        let metrics = Study.measure(in:atlas,spoken:words,issues:errors,peeked:hints)
+        return ChapterSummary(id:id,date:date,verses:numbers,errors:errors,peeked:hints.sorted { $0.order < $1.order },
                               pages:metrics?.pages ?? 0,score:evaluated ? metrics : nil)
     }
 }
@@ -163,8 +168,11 @@ struct ChapterSummary: Identifiable {
     let date: Date
     let verses: [Int]
     let errors: [ReviewItem]
+    // Mots dévoilés, sans ceux déjà signalés.
+    var peeked: [Position] = []
     let pages: Double
     let score: Study.SessionMetrics?
+    var count: Int { errors.count + peeked.count }
 
     var rangeLabel: String {
         var groups: [String] = []
@@ -318,7 +326,7 @@ struct ObservationPoint: Codable {
     func finish(_ attempt: Attempt, known: Set<Int>, now: Date = Date()) -> Bool {
         let errors = attempt.errors.values.sorted { $0.position.order < $1.position.order }
         guard !attempt.spoken.isEmpty || !errors.isEmpty else { return false }
-        let touched = Set(attempt.spoken.filter { $0.verse > 0 }.map(\.chapter)
+        let touched = Set(attempt.spoken.filter { $0.verse > 0 }.map(\.chapter) + attempt.hints.keys.map(\.chapter)
                           + errors.filter { $0.position.verse > 0 }.map { $0.position.chapter })
         if data.chapters == nil { data.chapters = [:] }
         for chapter in touched {

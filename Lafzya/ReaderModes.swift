@@ -211,7 +211,8 @@ struct ReaderDock: View {
             microphone:voice.state, interrupted:voice.interrupted != nil, paused:voice.paused, flagged:study.latest != nil,
             undo:reader.markerUndo != nil && !running && !translating && !study.masked, note:note != nil,
             masked:study.masked, exam:study.exam, recognized:voice.translating ? voice.heard != nil : !study.spoken.isEmpty,
-            translation:translating, away:!speaker.active && reader.homePage != reader.page, outcome:study.outcome != nil))
+            translation:translating, away:!speaker.active && reader.homePage != reader.page, outcome:study.outcome != nil,
+            direct:voice.translating))
     }
 
     @ViewBuilder private var line: some View {
@@ -252,12 +253,8 @@ struct ReaderDock: View {
         case .hidden: hints
         case .preparing: BarMessage(ink:ink,title:"Préparation du micro",detail:"Un instant") { EmptyView() }
         case .searching:
-            if voice.translating {
-                BarMessage(ink:ink,title:voice.seeking ? "Lafzya cherche le verset" : "Lafzya écoute",
-                           detail:voice.seeking ? "La voix est bien entendue" : "Approchez l’iPhone de la voix") { EmptyView() }
-            } else {
-                BarMessage(ink:ink,title:"Récitez",detail:drillPlace ?? "Lafzya trouve le passage") { EmptyView() }
-            }
+            BarMessage(ink:ink,title:voice.seeking ? "Lafzya cherche le verset" : "Lafzya écoute",
+                       detail:voice.seeking ? "La voix est bien entendue" : "Approchez l’iPhone de la voix") { EmptyView() }
         case .ambiguous: BarMessage(ink:ink,title:"Continuez",detail:"Plusieurs passages se ressemblent") { EmptyView() }
         case .translation:
             VerseTranslation(reader:reader,tracking:running,focusedWord:focusedWord,
@@ -483,10 +480,8 @@ struct ReaderDock: View {
             board(errors:count,average:score.errorsPerPage,percent:score.precisionPercent) { stopwatch }
         } else {
             VStack(alignment:.leading,spacing:1) {
-                // Page cachée, un exercice doit toujours nommer la sourate à réciter.
-                Text(voice.drill != nil && !study.exam ? chapter.name : voice.state == .preparing ? "Préparation"
-                     : voice.state == .ambiguous ? "Continuez" : "Je vous écoute")
-                    .font(.system(size:15.5,weight:.bold))
+                // Page cachée, la barre nomme toujours la sourate à réciter.
+                Text(chapter.name).font(.system(size:15.5,weight:.bold))
                 HStack(spacing:5) { stopwatch }.modifier(BarDetail(ink:ink))
             }
             .lineLimit(1).minimumScaleFactor(0.75).padding(.leading,24)

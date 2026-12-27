@@ -33,7 +33,7 @@ struct RateBadge: View {
 private extension ChapterSummary {
     var average: String { score.map { chapterNumber($0.errorsPerPage) } ?? "—" }
     var pageCount: String { chapterNumber(pages) + (pages >= 2 ? " pages" : " page") }
-    var errorCount: String { score == nil ? "Non évaluée" : "\(errors.count) " + (errors.count > 1 ? "erreurs" : "erreur") }
+    var errorCount: String { score == nil ? "Non évaluée" : "\(count) " + (count > 1 ? "erreurs" : "erreur") }
 }
 
 // L’historique reste au-dessus du lecteur pour conserver la séance et la position.
@@ -172,7 +172,7 @@ struct ChapterHistory: View {
     // Une séance sans faute reste aussi lisible que les séances dépliables.
     @ViewBuilder private func errorControl<Content:View>(_ item:ChapterSummary, expanded:Binding<Bool>,
                                                          @ViewBuilder label:() -> Content) -> some View {
-        if item.errors.isEmpty {
+        if item.count == 0 {
             label()
         } else {
             Button { expanded.wrappedValue.toggle() } label: { label() }
@@ -197,10 +197,10 @@ struct ChapterHistory: View {
                     Text(item.errorCount).foregroundStyle(palette.berry)
                     Spacer()
                     Text(item.average + " / page")
-                    if !item.errors.isEmpty { Image(systemName:showLive ? "chevron.up" : "chevron.down") }
+                    if item.count > 0 { Image(systemName:showLive ? "chevron.up" : "chevron.down") }
                 }.font(.subheadline.bold()).frame(minHeight:40).contentShape(Rectangle())
             }
-            if showLive { details(item.errors) }
+            if showLive { details(item.errors); hints(item.peeked) }
         }.padding(16).lafzyaCard(palette)
     }
 
@@ -228,15 +228,34 @@ struct ChapterHistory: View {
                         rate(item,height:28,size:16,margin:10)
                         Text(item.average + " / page").font(.caption).foregroundStyle(palette.muted)
                     }.monospacedDigit().fixedSize()
-                    if !item.errors.isEmpty {
+                    if item.count > 0 {
                         Image(systemName:open ? "chevron.up" : "chevron.down").font(.caption)
                     } else {
                         Image(systemName:item.score == nil ? "minus" : "checkmark").font(.caption)
                     }
                 }.contentShape(Rectangle())
             }
-            if open { details(item.errors) }
+            if open { details(item.errors); hints(item.peeked) }
         }.padding(14).lafzyaCard(palette,radius:16)
+    }
+
+    // Une ligne par verset, même quand il a été dévoilé en entier.
+    private func hints(_ words:[Position]) -> some View {
+        let verses = Dictionary(grouping:words,by:\.verse)
+        return ForEach(verses.keys.sorted(),id:\.self) { number in
+            let part = verses[number] ?? []
+            Divider()
+            HStack {
+                Text("Verset \(number) · " + (part.count > 1 ? "\(part.count) mots dévoilés" : "Mot dévoilé"))
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                if let book {
+                    Text(part.filter(book.contains).map { book.verse($0.verse).words[$0.index].arabic }.joined(separator:" "))
+                        .font(.custom(Typeface.hafs,fixedSize:26)).multilineTextAlignment(.trailing)
+                        .foregroundStyle(Color(uiColor:UIColor(rgb:PageInk.peeked(night:palette.night))))
+                }
+            }
+        }
     }
 
     private func details(_ items:[ReviewItem], dated:Bool = false) -> some View {

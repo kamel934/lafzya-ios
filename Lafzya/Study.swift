@@ -215,6 +215,7 @@ enum Reveal { case word, verse }
 
     struct SessionMetrics {
         var pages: Double = 0
+        var errors = 0
         let errorsPerPage: Double
         let correct: Int
         let evaluated: Int
@@ -233,7 +234,14 @@ enum Reveal { case word, verse }
     // peuvent concerner un mot, mais il ne perd qu'une fois son crédit.
     func sessionMetrics(in atlas: Mushaf) -> SessionMetrics? {
         guard visibleSessionErrors != nil else { return nil }
-        return Self.measure(in:atlas,spoken:attempt.spoken,issues:Array(attempt.errors.values))
+        return Self.measure(in:atlas,spoken:attempt.spoken,issues:Array(attempt.errors.values),peeked:Set(attempt.hints.keys))
+    }
+
+    // Un mot dévoilé compte comme une erreur, une seule fois s’il est aussi signalé.
+    static func unaided(_ peeked:Set<Position>, issues:[ReviewItem]) -> Set<Position> {
+        guard !peeked.isEmpty else { return [] }
+        let words = Set(issues.map(\.position)), verses = Set(issues.filter { $0.kind == .skipped }.map(\.position.key))
+        return peeked.filter { $0.verse > 0 && !words.contains($0) && !verses.contains($0.key) }
     }
 
     func liveSummary(for chapter:Int, in atlas:Mushaf) -> ChapterSummary? {
@@ -247,8 +255,9 @@ enum Reveal { case word, verse }
         return reviews.logs(for:chapter).compactMap { $0.summary(in:atlas,issues:issues) }
     }
 
-    static func measure(in atlas:Mushaf, spoken:Set<Position>, issues:[ReviewItem]) -> SessionMetrics? {
-        var failed = Set<Position>()
+    static func measure(in atlas:Mushaf, spoken:Set<Position>, issues:[ReviewItem], peeked:Set<Position> = []) -> SessionMetrics? {
+        let helped = unaided(peeked,issues:issues)
+        var failed = helped
         for issue in issues {
             let p = issue.position
             if issue.kind == .skipped {
@@ -271,16 +280,19 @@ enum Reveal { case word, verse }
         }
         guard total > 0 else { return nil }
         let pages = counts.reduce(0.0) { $0 + Double($1.value) / Double(max(1,atlas.verseWordCounts[$1.key])) }
-        return SessionMetrics(pages:pages, errorsPerPage:Double(issues.count)/pages, correct:correct, evaluated:total)
+        let errors = issues.count + helped.count
+        return SessionMetrics(pages:pages, errors:errors, errorsPerPage:Double(errors)/pages, correct:correct, evaluated:total)
     }
 
     var visibleSessionErrors: Int? {
-        inSession && !exam && feedback != .silent && checks ? attempt.errors.count : nil
+        inSession && !exam && feedback != .silent && checks
+            ? attempt.errors.count + Self.unaided(Set(attempt.hints.keys),issues:Array(attempt.errors.values)).count : nil
     }
 
     func errorMarks(show: Bool) -> ErrorMarks {
         guard show, !exam else { return ErrorMarks() }
         var marks = ErrorMarks()
+        marks.peeked = peeked
         for issue in unresolved {
             let recent = issue.id.hasPrefix(session + "/")
             if recent && feedback == .silent && inSession { continue }
@@ -295,13 +307,13 @@ enum Reveal { case word, verse }
     private func settleErrors() {
         guard checks else { return }
         let current = Set(attempt.errors.values.map(\.position))
-        let failed = Set(current.map(\.key))
+        let failed = Set(current.map(\.key)), helped = Set(attempt.hints.keys.map(\.key))
         for item in unresolved where !attempt.errors.keys.contains(item.id) {
             if item.kind.vocalization && !vowels { continue }
             let p = item.position
             let whole = item.kind == .skipped || item.kind == .foreign
-            if whole ? (attempt.completed.contains(p.key) && !failed.contains(p.key))
-                     : (attempt.spoken.contains(p) && !current.contains(p) && !attempt.errors.values.contains { $0.position.key == p.key && $0.kind == .skipped }) {
+            if whole ? (attempt.completed.contains(p.key) && !helped.contains(p.key) && !failed.contains(p.key))
+                     : (attempt.spoken.contains(p) && attempt.hints[p] == nil && !current.contains(p) && !attempt.errors.values.contains { $0.position.key == p.key && $0.kind == .skipped }) {
                 corrected.insert(item.id)
             }
         }
@@ -312,6 +324,10 @@ enum Reveal { case word, verse }
     private var inSession = false
     private var temporary = false
     private var pendingHints: [Position:Int] = [:]
+    // Dévoilés avant d’ouvrir le micro : seuls ceux du verset récité compteront.
+    private var early = Set<Position>()
+    // Les mots dévoilés restent en brun sur la page, même quand le bilan s’affiche.
+    private(set) var peeked = Set<Position>()
     private var firstLock = false
     private var anchor: Position?
     private var maskedCoverage = Set<Position>()
@@ -339,7 +355,7 @@ enum Reveal { case word, verse }
 
     private func recap(in atlas: Mushaf) -> Outcome? {
         guard !temporary, let score = sessionMetrics(in: atlas) else { return nil }
-        return Outcome(verses: Set(attempt.spoken.map(\.key)).count, errors: attempt.errors.count,
+        return Outcome(verses: Set(attempt.spoken.map(\.key)).count, errors: score.errors,
                        seconds: max(0, Int(Date().timeIntervalSince(attempt.started))),
                        errorsPerPage: score.errorsPerPage, precisionPercent: score.precisionPercent)
     }
@@ -433,6 +449,8 @@ enum Reveal { case word, verse }
         revealed = []
         maskedCoverage = []
         pendingHints = [:]
+        early = []
+        peeked.formIntersection(attempt.hints.keys)
         anchor = nil
         previous = nil
         flagged = []
@@ -456,6 +474,8 @@ enum Reveal { case word, verse }
         self.exam = exam
         attempt.exam = exam
         if exam { maskFromWord(p) }
+        early = Set(pendingHints.keys)
+        peeked = early
         firstLock = true
         flagged = []
         latest = nil
@@ -516,6 +536,7 @@ enum Reveal { case word, verse }
         for i in p.index...end {
             let q = Position(chapter: p.chapter, verse: p.verse, index: i)
             revealed.insert(q)
+            peeked.insert(q)
             // Le niveau 1 est réservé aux anciens indices dans les bilans enregistrés.
             if inSession && !firstLock { attempt.hints[q] = 2 }
             else { pendingHints[q] = 2 }
@@ -531,8 +552,11 @@ enum Reveal { case word, verse }
             if masked && !exam && prompt?.key != p.key && previous?.key != p.key && !revealed.contains(p) {
                 reset(at: p)
             }
-            attempt.hints.merge(pendingHints.filter { $0.key.key == p.key || $0.key.key == spanStart?.key }, uniquingKeysWith: max)
+            attempt.hints.merge(pendingHints.filter { $0.key.key == p.key || $0.key.key == spanStart?.key || !early.contains($0.key) },
+                                uniquingKeysWith: max)
             pendingHints = [:]
+            early = []
+            peeked = Set(attempt.hints.keys)
             firstLock = false
         }
         if resuming && timeMs > 0 {
@@ -650,13 +674,21 @@ enum Reveal { case word, verse }
 
 
 struct ErrorMarks: Equatable {
-    enum Ink { case current, previous }
+    enum Ink { case current, previous, peeked }
+    var peeked = Set<Position>()
     var red = Set<Position>(), yellow = Set<Position>()
     var skippedRed = Set<Int>(), skippedYellow = Set<Int>()
     func ink(at p: Position) -> Ink? {
         if red.contains(p) || skippedRed.contains(p.key) { return .current }
+        if peeked.contains(p) { return .peeked }
         if yellow.contains(p) || skippedYellow.contains(p.key) { return .previous }
         return nil
+    }
+
+    // Un mot dévoilé garde le repère de la voix, un mot manqué garde sa seule couleur.
+    func missed(at p: Position) -> Bool {
+        let ink = ink(at: p)
+        return ink == .current || ink == .previous
     }
 
     mutating func insert(_ item: ReviewItem, recent: Bool) {
