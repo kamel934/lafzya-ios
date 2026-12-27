@@ -1,36 +1,48 @@
 import SwiftUI
 import AVFAudio
+import UserNotifications
 
 @main
 struct LafzyaApp: App {
-    @State private var reader: Reader?
-    @State private var failed = false
+    // Un rappel touché peut lancer l’app : il doit trouver son destinataire dès le départ.
+    init() { UNUserNotificationCenter.current().delegate = ReminderDesk.shared }
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let reader {
-                    ReaderView(reader: reader)
-                        .preferredColorScheme(reader.night ? .dark : .light)
-                } else if failed {
-                    ContentUnavailableView("Lecture indisponible", systemImage: "book.closed",
-                        description: Text("Vérifiez que le dossier Corpus et la police Hafs figurent dans les ressources de l’application."))
-                } else {
-                    ZStack {
-                        Palette.mulberry.ignoresSafeArea()
-                        Image("LafzyaLight").accessibilityLabel("Lafzya")
-                    }.task {
-                        do {
-                            guard let url = Bundle.main.resourceURL,
-                                  UIFont(name: Typeface.hafs, size: 32) != nil
-                            else { throw CocoaError(.fileNoSuchFile) }
-                            reader = try Reader(corpus: Corpus(directory: url.appendingPathComponent("Corpus")))
-                        } catch { failed = true }
-                    }
-                }
+            Launch()
+                .environment(\.locale, Locale(identifier: "fr_FR"))
+                .environment(\.layoutDirection, .leftToRight)
+        }
+    }
+}
+
+// Le démarrage, puis la lecture. Une sauvegarde reprise revient ici : tout est relu avec un nouveau lecteur.
+private struct Launch: View {
+    @State private var reader: Reader?
+    @State private var failed = false
+
+    var body: some View {
+        if let reader, !reader.superseded {
+            ReaderView(reader: reader)
+                .preferredColorScheme(reader.night ? .dark : .light)
+        } else if failed {
+            ContentUnavailableView("Lecture indisponible", systemImage: "book.closed",
+                description: Text("Vérifiez que le dossier Corpus et la police Hafs figurent dans les ressources de l’application."))
+        } else {
+            ZStack {
+                Palette.mulberry.ignoresSafeArea()
+                Image("LafzyaLight").accessibilityLabel("Lafzya")
+            }.task {
+                do {
+                    guard let url = Bundle.main.resourceURL,
+                          UIFont(name: Typeface.hafs, size: 32) != nil
+                    else { throw CocoaError(.fileNoSuchFile) }
+                    let fresh = try Reader(corpus: Corpus(directory: url.appendingPathComponent("Corpus")))
+                    // Après une reprise, l’accueil montre les données retrouvées.
+                    if reader != nil { fresh.panel = .home }
+                    reader = fresh
+                } catch { failed = true }
             }
-            .environment(\.locale, Locale(identifier: "fr_FR"))
-            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }
@@ -56,34 +68,28 @@ struct Welcome: View {
             }
             ScrollView {
                 VStack(spacing: 20) {
-                    if step != 0 {
-                        ZStack {
-                            Rosette().stroke(Palette(night:false).berry.opacity(0.35),lineWidth:0.9).frame(width:122,height:122)
-                            Circle().fill(Palette.mulberry).frame(width:78,height:78)
-                            Image(systemName: step == 1 ? "hand.tap" : allowed ? "checkmark" : "mic.fill")
-                                .font(.system(size:30,weight:.medium)).foregroundStyle(Palette.apricot)
-                        }.padding(.top, 22).accessibilityHidden(true)
-                    }
                     if step == 0 {
                         editionChoices
                     } else {
-                        Text(step == 1 ? "Lis à ton rythme" : allowed ? "Le micro est prêt" : "Récite où tu veux")
+                        Text(step == 1 ? "Lisez à votre rythme" : allowed ? "Le micro est prêt" : "Récitez où vous voulez")
                             .font(.system(.largeTitle, design: .serif).bold())
                             .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                            .padding(.top, 26)
                     }
                     if step == 1 {
-                        tip("hand.tap", "Maintiens un mot pour lire son sens dans le verset, puis touche le mot orange pour ouvrir sa fiche.")
-                        tip("mic.fill", "Touche le micro pour réciter. Maintiens-le pour écouter ou passer un test.")
-                        tip("book", "Glisse la page vers la droite pour avancer. Ramène-la pour rester ici.")
-                        tip("arrow.up.left.and.arrow.down.right", "Touche la page pour passer en plein écran ou retrouver la barre.")
-                        tip("eye.slash", "Touche l’œil pour cacher le texte et réviser. Dévoile un mot ou un verset si tu hésites.")
+                        tip("book", "Glissez la page vers la droite pour avancer. Touchez-la pour cacher ou retrouver la barre.")
+                        tip("hand.tap", "Maintenez un mot pour lire son sens, puis touchez le mot orange pour ouvrir sa fiche et sa racine.")
+                        tip("character.bubble", "Touchez « Fr » pour afficher ou retirer la traduction.")
+                        tip("mic.fill", "Touchez le micro pour réciter. Maintenez-le pour écouter, passer un test ou traduire en direct un imam ou une vidéo.")
+                        tip("eye.slash", "Touchez l’œil pour cacher le texte et réviser. Dévoilez un mot ou un verset si vous hésitez.")
+                        tip("text.viewfinder", "« Moushaf papier », dans Options, reconnaît la page que vous tenez en main et ouvre le mot montré du doigt.")
                     } else if step == 2 {
-                        Text("Lafzya utilise le micro pour retrouver ton passage et surligner les mots pendant ta récitation. L’audio reste sur cet iPhone.")
+                        Text("Lafzya utilise le micro pour retrouver votre passage et surligner les mots pendant votre récitation. L’audio reste sur cet iPhone.")
                             .multilineTextAlignment(.center)
                         if denied {
-                            tip("gearshape", "L’accès au micro est désactivé. Tu peux l’autoriser dans les réglages de l’iPhone ou continuer à lire.")
+                            tip("gearshape", "L’accès au micro est désactivé. Vous pouvez l’autoriser dans les réglages de l’iPhone ou continuer à lire.")
                         } else {
-                            tip("mic", allowed ? "Lance un essai et récite quelques mots. Touche le carré pour arrêter." : "Autoriser le micro ne lance pas l’écoute. Tu choisis quand commencer.")
+                            tip("mic", allowed ? "Lancez un essai et récitez quelques mots. Touchez le carré pour arrêter." : "Autoriser le micro ne lance pas l’écoute. Vous choisissez quand commencer.")
                         }
                     }
                 }
@@ -129,14 +135,20 @@ struct Welcome: View {
         .onChange(of: phase) { _, next in
             if next == .active { permission = AVAudioApplication.shared.recordPermission }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            step = args.contains("-Gestes") ? 1 : args.contains("-Micro") ? 2 : 0
+        }
+        #endif
     }
 
     private var editionChoices: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("Choisis ton Moushaf")
+            Text("Choisissez votre Moushaf")
                 .font(.system(size:29,weight:.bold,design:.serif))
                 .accessibilityAddTraits(.isHeader)
-            Text("Compare le même passage dans trois éditions de Médine, en lecture de Hafs.")
+            Text("Comparez le même passage dans trois éditions de Médine, en lecture de Hafs.")
                 .font(.subheadline).foregroundStyle(Palette(night:false).muted)
                 .fixedSize(horizontal:false,vertical:true).padding(.bottom,5)
             ForEach(Edition.allCases,id:\.self) { edition in
@@ -146,7 +158,7 @@ struct Welcome: View {
                 Label("Tajwid en couleurs",systemImage:"paintpalette.fill").font(.headline)
             }.tint(Palette(night:false).berry).padding(.horizontal,14).frame(minHeight:58)
                 .lafzyaCard(Palette(night:false))
-            Text("Tu pourras modifier ces choix dans les réglages.")
+            Text("Vous pourrez modifier ces choix dans les réglages.")
                 .font(.footnote).foregroundStyle(Palette(night:false).muted)
         }
     }

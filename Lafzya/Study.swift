@@ -182,11 +182,6 @@ struct RecitationTotals: Codable {
     var unique: Set<Int> = []
     var completed = 0
     var seconds: Double = 0
-
-    var duration: String {
-        let n = Int(seconds)
-        return String(format: "%d h %02d min %02d s", n / 3600, (n / 60) % 60, n % 60)
-    }
 }
 
 enum Reveal { case word, verse }

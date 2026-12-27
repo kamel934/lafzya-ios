@@ -6,6 +6,8 @@ Toutes les commandes tiennent dans une barre en bas de l’écran. Toucher le mi
 
 **Traduire en direct** suit la voix d’un imam, d’une radio ou d’une vidéo lue par un autre appareil. L’app retrouve le verset, tourne la page et allume le français mot à mot. **Moushaf papier** reconnaît à l’appareil photo une page d’un Moushaf de Médine de 604 pages et ouvre la fiche du mot montré du doigt, posé juste en dessous. Ces deux fonctions ont été essayées sur des prières et des photos simulées, pas encore en conditions réelles.
 
+Le vocabulaire alterne plusieurs exercices. Le tafsir compare les versets semblables et entraîne à trouver la bonne suite. La recherche accepte les fautes de frappe et l’arabe en lettres latines. **Réglages** propose un rappel quotidien et une sauvegarde dans un fichier, sans compte ni serveur.
+
 ## Compiler sur Mac
 
 Exécuter **sh Outils/assembler.sh** depuis la racine pour assembler le PDF 1421H et vérifier son empreinte. Ouvrir ensuite Lafzya.xcodeproj dans Xcode, sélectionner le schéma Lafzya et un simulateur iPhone. Pour tester la logique et compiler sur simulateur, lancer **sh Outils/verifier.sh**.

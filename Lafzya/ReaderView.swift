@@ -32,8 +32,8 @@ import AVFAudio
     private var palette: Palette { Palette(night: reader.night) }
     private var focusedWord: Position? {
         if speaker.active { return speaker.word == nil ? nil : reader.position }
-        // En direct, le repère s’éteint pendant les silences.
-        if voice.translating { return voice.quiet ? nil : voice.heard }
+        // En direct, le repère s’éteint pendant les silences et quand le verset récité n’est pas encore trouvé.
+        if voice.translating { return voice.quiet || voice.seeking ? nil : voice.heard }
         return reader.focusedWord(following: voice.state == .following)
     }
 
@@ -207,7 +207,7 @@ import AVFAudio
             }
             else if args.contains("-Direct") {
                 let heard = args.contains("-Long") ? Position(chapter:2,verse:282,index:60) : Position(chapter:67,verse:2,index:5)
-                voice.simulateTranslation(reader,at:args.contains("-Attente") ? nil : heard)
+                voice.simulateTranslation(reader,at:args.contains("-Attente") ? nil : heard,seeking:args.contains("-Cherche"))
                 // La barre ouvre d’elle-même le grand texte. Le reste se choisit une fois qu’elle est en place.
                 Task {
                     try? await Task.sleep(for:.seconds(1))
@@ -234,6 +234,18 @@ import AVFAudio
                 sheet = .word
             }
             else if args.contains("-Reglages") { reader.panel = .options }
+            else if args.contains("-Rappel") { reader.panel = .reminder }
+            else if args.contains("-Sauvegarde") { reader.panel = .backup }
+            else if args.contains("-Recherche") { reader.panel = .search }
+            else if args.contains("-Semblables") {
+                let p = args.contains("-Long") ? Position(chapter:2,verse:49,index:0) : Position(chapter:71,verse:11,index:0)
+                reader.open(p.chapter,at:p)
+                reader.panel = .similar
+            }
+            else if args.contains("-Confusions") {
+                reader.learning.addMatch(Position(chapter:71,verse:12,index:0),heard:Position(chapter:11,verse:52,index:10))
+                reader.panel = .history
+            }
             else if args.contains("-Programme") { reader.panel = .program }
             else if args.contains("-Quiz") { reader.panel = .quiz }
             else if args.contains("-Cartes") { reader.panel = .vocabulary }
@@ -311,7 +323,7 @@ import AVFAudio
             if !Task.isCancelled { reader.locator = nil }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { speaker.stop(); voice.interrupt(reader); reader.learning.flushWords(); WidgetSync.send(reader) }
+            if phase == .background { speaker.stop(); voice.interrupt(reader); reader.learning.flushWords(); WidgetSync.send(reader); ReminderDesk.send(reader) }
         }
         .onChange(of:reader.marker != nil) { _, editing in
             if editing {
@@ -1012,11 +1024,24 @@ private struct ReaderEvents: ViewModifier {
             .onOpenURL { url in
                 guard url.scheme == "lafzya", !voice.active, !reader.study.exam else { return }
                 if url.host == "reviser" { reader.panel = .program }
-                if url.host == "lecture" {
-                    reader.panel = nil
-                    // Le widget montre sa propre page. Le Moushaf papier y ramène lui-même en se fermant.
-                    if paperOpen { paperOpen = false } else { reader.returnHome() }
+                if url.host == "lecture" { resume() }
+            }
+            // Le rappel touché, au lancement comme en cours de lecture.
+            .onChange(of: ReminderDesk.shared.opened, initial: true) { _, goal in
+                guard let goal else { return }
+                ReminderDesk.shared.opened = nil
+                guard !voice.active, !reader.study.exam else { return }
+                switch goal {
+                case .session: reader.panel = .planning
+                case .words: reader.panel = .vocabulary
+                case .reading: resume()
                 }
             }
+    }
+
+    // Le widget et le rappel montrent sa propre page. Le Moushaf papier y ramène lui-même en se fermant.
+    private func resume() {
+        reader.panel = nil
+        if paperOpen { paperOpen = false } else { reader.returnHome() }
     }
 }

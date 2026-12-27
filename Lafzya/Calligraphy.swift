@@ -17,6 +17,8 @@ struct Palette {
     var berry: Color { Color(uiColor: UIColor(rgb: night ? 0xFF9D8F : 0xB32250)) }
     var selection: Color { Color(uiColor: UIColor(rgb: night ? 0x522139 : 0xFFE9E2)) }
     var panel: Color { Color(uiColor: UIColor(rgb: night ? 0x2C1729 : 0xFBF6F4)) }
+    // Une bonne réponse, dans les exercices et leurs notes.
+    var success: Color { night ? .mint : Color(uiColor: UIColor(rgb: 0x156965)) }
     static let mulberry = Color(uiColor: UIColor(rgb: 0x36122B))
     static let apricot = Color(uiColor: UIColor(rgb: 0xFFBD70))
     static let guava = Color(uiColor: UIColor(rgb: 0xFF5764))

@@ -71,10 +71,10 @@ struct CoursePlanner: View {
                         if !day.lesson.isEmpty { passages(day,learning:true) }
                         if !day.revision.isEmpty { passages(day,learning:false) }
                         if selected == today && !day.complete {
-                            Text("Touche un passage pour le lire. Pour le valider, récite chaque verset en entier au micro, texte masqué.")
+                            Text("Touchez un passage pour le lire. Pour le valider, récitez chaque verset en entier au micro, texte masqué.")
                                 .font(.footnote).foregroundStyle(palette.muted)
                         } else if selected > today {
-                            Text("Prévision ajustée après chaque séance selon tes acquis et les passages à reprendre.")
+                            Text("Prévision ajustée après chaque séance selon vos acquis et les passages à reprendre.")
                                 .font(.footnote).foregroundStyle(palette.muted)
                         } else if selected < today && !day.complete {
                             Text("Les passages restés à faire ont été remis au programme.")
@@ -359,6 +359,13 @@ struct CourseView: View {
                             Text("Nouveau cycle le \(end.formatted(date:.abbreviated,time:.omitted))").font(.footnote)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(17).lafzyaCard(Palette(night:reader.night))
+                    NavigationLink(value:Panel.reminder) {
+                        HStack {
+                            ReminderRow()
+                            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.font(.subheadline).padding(.horizontal,17).frame(minHeight:52)
+                            .lafzyaCard(Palette(night:reader.night)).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
                 Button { edit = true } label: {
                     Label("Modifier mon programme",systemImage:"pencil")
@@ -405,12 +412,12 @@ private struct CourseWizard: View {
     @State private var query = ""
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var palette: Palette { Palette(night:reader.night) }
-    private let prompts = ["Que connais-tu déjà ?","Quel est ton objectif ?","À quel rythme ?","Quels jours veux-tu apprendre ?"]
+    private let prompts = ["Que connaissez-vous déjà ?","Quel est votre objectif ?","À quel rythme ?","Quels jours voulez-vous apprendre ?"]
     private let notes = [
-        "Coche une sourate entière ou touche son nom pour choisir les versets.",
-        "Choisis ce que tu veux apprendre. Les versets que tu connais resteront dans tes révisions.",
-        "Choisis une quantité de texte par séance. Chaque leçon se termine à la fin d’un verset.",
-        "Tes leçons et tes révisions seront réparties sur les jours sélectionnés."
+        "Cochez une sourate entière ou touchez son nom pour choisir les versets.",
+        "Choisissez ce que vous voulez apprendre. Les versets que vous connaissez resteront dans vos révisions.",
+        "Choisissez une quantité de texte par séance. Chaque leçon se termine à la fin d’un verset.",
+        "Vos leçons et vos révisions seront réparties sur les jours sélectionnés."
     ]
     init(reader:Reader,finish:@escaping ()->Void) {
         self.reader = reader
@@ -602,7 +609,7 @@ private struct CourseWizard: View {
         if let first = target.first(where:{ !known.contains($0) }) {
             Label("Départ · \(reader.description(of:[first]))",systemImage:"flag.fill").font(.subheadline).foregroundStyle(palette.berry)
         } else if !target.isEmpty {
-            Text("Tu connais déjà cette sélection. Ton programme portera sur la révision.").font(.subheadline)
+            Text("Vous connaissez déjà cette sélection. Votre programme portera sur la révision.").font(.subheadline)
         }
     }
 
@@ -652,12 +659,12 @@ private struct CourseWizard: View {
             StudyAmount(value:$plan.interval,bounds:1...30,unit:plan.cycleUnit,palette:palette)
         }.padding(15).lafzyaCard(palette)
         if plan.weekdays.isEmpty {
-            Text("Choisis au moins un jour.").foregroundStyle(palette.berry)
+            Text("Choisissez au moins un jour.").foregroundStyle(palette.berry)
         } else {
             let target = plan.target(reader.corpus)
             let remaining = target.filter { !known.contains($0) }
             let end = reader.course.projectedEnd(plan,corpus:reader.corpus,known:known)
-            StudyBanner(title:plan.scope.rawValue,detail:remaining.isEmpty ? "Révision de tes acquis en \(plan.interval) \(plan.cycleUnit)" :
+            StudyBanner(title:plan.scope.rawValue,detail:remaining.isEmpty ? "Révision de vos acquis en \(plan.interval) \(plan.cycleUnit)" :
                         "\(plan.amount) \(plan.unit.label(plan.amount)) par séance\nFin estimée le \(end.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier:"fr_FR"))))",symbol:"calendar")
         }
     }

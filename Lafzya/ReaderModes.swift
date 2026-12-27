@@ -252,8 +252,12 @@ struct ReaderDock: View {
         case .hidden: hints
         case .preparing: BarMessage(ink:ink,title:"Préparation du micro",detail:"Un instant") { EmptyView() }
         case .searching:
-            BarMessage(ink:ink,title:voice.translating ? "Lafzya écoute" : "Récitez",
-                       detail:voice.translating ? "Approchez l’iPhone de la voix" : drillPlace ?? "Lafzya trouve le passage") { EmptyView() }
+            if voice.translating {
+                BarMessage(ink:ink,title:voice.seeking ? "Lafzya cherche le verset" : "Lafzya écoute",
+                           detail:voice.seeking ? "La voix est bien entendue" : "Approchez l’iPhone de la voix") { EmptyView() }
+            } else {
+                BarMessage(ink:ink,title:"Récitez",detail:drillPlace ?? "Lafzya trouve le passage") { EmptyView() }
+            }
         case .ambiguous: BarMessage(ink:ink,title:"Continuez",detail:"Plusieurs passages se ressemblent") { EmptyView() }
         case .translation:
             VerseTranslation(reader:reader,tracking:running,focusedWord:focusedWord,
@@ -261,6 +265,8 @@ struct ReaderDock: View {
                              enlarge:voice.translating ? "Agrandir la traduction" : "Toute la page en français",
                              openWord:running || focusedWord == nil ? nil : { show(sheet == .word ? nil : .word) },
                              wordOpen:sheet == .word)
+                // Ce verset n’est plus celui qu’on entend : il s’efface en attendant le suivant.
+                .opacity(voice.seeking ? 0.4 : 1)
                 .id(reader.position.key)
         case .away:
             BarMessage(ink:ink,title:"Votre lecture vous attend",

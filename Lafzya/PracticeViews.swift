@@ -1,7 +1,7 @@
 import SwiftUI
 import FSRS
 
-private extension Reader {
+extension Reader {
     func reference(_ p: Position) -> String { "\(corpus.chapters[p.chapter-1].name) · \(p.verse)" }
     func label(_ range: Drill) -> String {
         if range.first.key == range.last.key { return reference(range.first) }
@@ -87,68 +87,226 @@ struct SessionReport: View {
     }
 }
 
-struct ForkExercise: View {
-    let reader: Reader
-    let start: Position
-    let pair: Echo
-    @State private var fork: Continuation?
-    @State private var chosen: Bool?
-    @State private var reverse = Bool.random()
-    @State private var loaded = false
+// Une réponse au choix. Une fois donnée, la bonne se marque en vert, une erreur en prune, le reste s’efface.
+struct AnswerTile<Content: View>: View {
+    enum Mark { case open, right, wrong, spare }
+    let mark: Mark
+    let palette: Palette
+    var height: CGFloat = 62
+    let action: () -> Void
+    @ViewBuilder let content: Content
 
     var body: some View {
-        List {
-            if let fork {
-                Section(reader.reference(start)) {
-                    Text(fork.prefix).font(.custom(Typeface.hafs, fixedSize: 30))
-                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.vertical, 14)
-                }
-                Section("Quel mot vient ensuite ?") {
-                    ForEach([reverse, !reverse], id: \.self) { correct in
-                        let word = correct ? fork.answer : fork.alternative
-                        Button { chosen = correct } label: {
-                            HStack {
-                                if chosen != nil {
-                                    Image(systemName: correct ? "checkmark.circle.fill" : "arrow.turn.down.right")
-                                    Text(reader.reference(correct ? fork.at : fork.other)).font(.caption)
-                                }
-                                Spacer()
-                                Text(word.arabic).font(.custom(Typeface.hafs, fixedSize: 28))
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                }
-                if let chosen {
-                    Section(chosen ? "Bonne réponse" : "À retenir") {
-                        Text("\(fork.answer.arabic) · \(fork.answer.french)")
-                        Text("\(fork.alternative.arabic) · \(fork.alternative.french)")
-                        if let range = reader.drill(from: start.key, through: fork.at.key) {
-                            Button("Réciter ce passage") { reader.launch(range) }
-                        }
-                        Button("Réessayer") { self.chosen = nil; reverse.toggle() }
-                    }
-                }
-            } else if loaded {
-                Text("Ces passages se ressemblent sans avoir deux suites distinctes après les mots communs.")
-                if let a = try? reader.corpus.read(start.chapter), let b = try? reader.corpus.read(pair.chapter) {
-                    Section(reader.reference(start)) {
-                        Text(a.verse(start.verse).words.map(\.arabic).joined(separator: " "))
-                            .font(.custom(Typeface.hafs, fixedSize: 24))
-                        Text(a.verse(start.verse).meaning)
-                    }
-                    Section(reader.reference(.first(Study.key(pair.chapter,pair.verse)))) {
-                        Text(b.verse(pair.verse).words.map(\.arabic).joined(separator: " "))
-                            .font(.custom(Typeface.hafs, fixedSize: 24))
-                        Text(b.verse(pair.verse).meaning)
-                    }
-                }
-                Button("Lire le passage") { reader.open(start.chapter, at: start) }
-            } else { ProgressView() }
+        let marked = mark == .right || mark == .wrong
+        let tone = mark == .right ? palette.success : palette.berry
+        Button(action: action) {
+            HStack(spacing: 9) {
+                content
+                if marked { Image(systemName: mark == .right ? "checkmark" : "xmark").font(.footnote.bold()) }
+            }
+            .foregroundStyle(marked ? tone : Color(uiColor: palette.ink))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: height)
+            .background(marked ? tone.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .lafzyaCard(palette, radius: 13).contentShape(Rectangle())
         }
+        .buttonStyle(.plain).disabled(mark != .open).opacity(mark == .spare ? 0.5 : 1)
+        .accessibilityValue(!marked ? "" : mark == .right ? "Bonne réponse" : "Votre réponse")
+    }
+}
+
+// Les mêmes mots, deux suites : retrouver celle du verset demandé.
+struct ForkPractice: View {
+    let reader: Reader
+    let forks: [Continuation]
+    @State private var turn = 0
+    @State private var found = 0
+    @State private var picked: Bool?
+    @State private var order = Bool.random() ? [true, false] : [false, true]
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var palette: Palette { Palette(night: reader.night) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ProgressView(value: Double(turn), total: Double(max(1, forks.count)))
+                .tint(palette.berry).padding(.horizontal, 16).padding(.top, 6)
+                .accessibilityLabel("Question \(min(turn + 1, forks.count)) sur \(forks.count)")
+            if forks.indices.contains(turn) { question(forks[turn]) } else { result }
+        }
+        .foregroundStyle(Color(uiColor: palette.ink)).lafzyaPage(palette)
         .navigationTitle("Trouver la suite")
-        .task {
-            fork = try? Continuation.make(start, pair: pair, corpus: reader.corpus)
-            loaded = true
+        .animation(reduced ? nil : .easeOut(duration: 0.14), value: picked)
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-Faux") { picked = false }
+            #endif
+        }
+    }
+
+    private func question(_ fork: Continuation) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Text(reader.reference(fork.from)).font(.subheadline.weight(.semibold)).foregroundStyle(palette.berry)
+                    Text(fork.prefix.map(\.arabic).joined(separator: " "))
+                        .font(.custom(Typeface.hafs, fixedSize: 30)).lineSpacing(6)
+                        .environment(\.layoutDirection, .rightToLeft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(fork.at.index == 0 ? "Par quel mot commence le verset suivant ?" : "Quel mot vient ensuite ?")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                    if picked != nil {
+                        Divider()
+                        suite(fork.at, fork.answer)
+                        suite(fork.other, fork.alternative)
+                    }
+                }.multilineTextAlignment(.center).padding(18).frame(maxWidth: .infinity).lafzyaCard(palette).padding(16)
+            }.id(turn)
+            HStack(spacing: 8) {
+                ForEach(order, id: \.self) { right in
+                    AnswerTile(mark: picked == nil ? .open : right ? .right : picked == right ? .wrong : .spare, palette: palette) {
+                        picked = right
+                        if right { found += 1 }
+                        AccessibilityNotification.Announcement(right ? "Bonne réponse" : "Réponse attendue : \(fork.answer.arabic)").post()
+                    } content: {
+                        Text((right ? fork.answer : fork.alternative).arabic)
+                            .font(.custom(Typeface.hafs, fixedSize: 27)).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+                    }
+                }
+            }.padding(.horizontal, 16)
+                .sensoryFeedback(trigger: picked) { _, new -> SensoryFeedback? in new.map { $0 ? .success : .error } }
+            Button("Réciter ce passage") {
+                if let range = reader.drill(from: fork.from.key, through: fork.at.key) { reader.launch(range) }
+            }
+            .font(.footnote.weight(.medium)).foregroundStyle(palette.berry).frame(minHeight: 44)
+            .opacity(picked == nil ? 0 : 1).disabled(picked == nil)
+            StudyCommit(title: "Continuer", enabled: picked != nil) { turn += 1; prepare() }
+        }
+    }
+
+    // La suite de chaque verset, avec son sens : c’est lui qui aide à ne plus les confondre.
+    private func suite(_ p: Position, _ word: Word) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(reader.reference(p)).font(.caption).foregroundStyle(palette.muted)
+                Text(word.french).font(.subheadline)
+            }.multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Text(word.arabic).font(.custom(Typeface.hafs, fixedSize: 24)).lineLimit(1).minimumScaleFactor(0.6)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var result: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "checkmark.circle").font(.title2).foregroundStyle(palette.berry)
+            Text("\(found) sur \(forks.count) du premier coup").font(.system(.title3, design: .serif).bold())
+            Spacer()
+            StudyCommit(title: "Recommencer") { turn = 0; found = 0; prepare() }
+        }
+    }
+
+    private func prepare() {
+        picked = nil
+        order.shuffle()
+    }
+}
+
+// Les versets proches du verset ouvert : ce qui change se voit, et l’exercice les départage.
+struct SimilarVerses: View {
+    let reader: Reader
+    let position: Position
+    @State private var list: [SimilarVerse]?
+    @State private var training = false
+    private var palette: Palette { Palette(night: reader.night) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let list {
+                let twins = list.filter(\.identical), close = list.filter { !$0.identical }
+                let long = (list.first?.own.verse.words.count ?? 0) > SimilarVerse.limit
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if list.isEmpty {
+                            ContentUnavailableView("Aucun verset semblable", systemImage: "arrow.triangle.branch",
+                                description: Text("La comparaison porte sur les mots arabes, sans les voyelles."))
+                        } else {
+                            if !long, let own = list.first?.own {
+                                part(own, marked: false).padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if !twins.isEmpty { repeated(twins) }
+                            ForEach(close) { item in row(item, long: long) }
+                            if !close.isEmpty {
+                                Text("Les mots qui changent sont soulignés. Touchez un verset pour l’ouvrir dans le Moushaf.")
+                                    .font(.footnote).foregroundStyle(palette.muted).padding(.horizontal, 4)
+                            }
+                        }
+                    }.padding(16)
+                }
+                if list.contains(where: { $0.fork != nil }) {
+                    StudyCommit(title: "Trouver la suite") { training = true }
+                }
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .foregroundStyle(Color(uiColor: palette.ink)).lafzyaPage(palette)
+        .navigationTitle("Versets semblables")
+        .navigationDestination(isPresented: $training) {
+            ForkPractice(reader: reader, forks: (list ?? []).compactMap(\.fork))
+        }
+        .task(id: position) {
+            let corpus = reader.corpus, place = position
+            list = await Task.detached {
+                var books = [Int: Reading]()
+                return (try? corpus.similar(to: place, books: &books)) ?? []
+            }.value
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-Suite") { training = true }
+            #endif
+        }
+    }
+
+    private func row(_ item: SimilarVerse, long: Bool) -> some View {
+        Button { reader.open(item.other.position.chapter, at: item.other.position) } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                if long {
+                    part(item.own, marked: true)
+                    Divider()
+                }
+                part(item.other, marked: true)
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading).lafzyaCard(palette).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Ouvrir dans le Moushaf")
+    }
+
+    // Trente répétitions tiennent en une ligne par sourate.
+    private func repeated(_ twins: [SimilarVerse]) -> some View {
+        let chapters = Dictionary(grouping: twins.map(\.other.position), by: \.chapter)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Répété mot pour mot").font(.subheadline.weight(.semibold))
+            ForEach(chapters.keys.sorted(), id: \.self) { n in
+                Text("\(reader.corpus.chapters[n - 1].name) · \(chapters[n]!.map { String($0.verse) }.joined(separator: ", "))")
+                    .font(.subheadline).foregroundStyle(palette.muted)
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).lafzyaCard(palette)
+    }
+
+    private func part(_ part: SimilarVerse.Part, marked: Bool) -> some View {
+        let words = part.verse.words, range = part.range
+        var line = AttributedString(range.lowerBound > 0 ? "… " : "")
+        for i in range {
+            var word = AttributedString(words[i].arabic)
+            if marked && part.changed.contains(i) {
+                word.foregroundColor = palette.berry
+                word.underlineStyle = .single
+            }
+            line.append(word)
+            line.append(AttributedString(i + 1 < range.upperBound ? " " : range.upperBound < words.count ? " …" : ""))
+        }
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(reader.reference(part.position)).font(.caption.weight(.semibold)).foregroundStyle(palette.berry)
+            Text(line).font(.custom(Typeface.hafs, fixedSize: 25)).lineSpacing(4)
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, .rightToLeft)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(part.verse.meaning).font(.system(.subheadline, design: .serif)).foregroundStyle(palette.muted)
+                .lineLimit(words.count > SimilarVerse.limit ? 3 : nil).multilineTextAlignment(.leading)
         }
     }
 }

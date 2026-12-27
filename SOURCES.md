@@ -76,7 +76,9 @@ Les fichiers sources sont mis en cache dans `.cache`. Les empreintes SHA-256 son
 
 [Swift FSRS 6.0.0](https://github.com/open-spaced-repetition/swift-fsrs/tree/74cb02977ba94dd505aa2a13149238b5f5d48a1b) est intégré localement sous [licence MIT](Vendor/FSRS/LICENSE). La cible de tests amont a été retirée du manifeste local. Les révisions de versets conservent les paramètres FSRS 6. Pour les cartes de vocabulaire, WordSchedule.swift reprend les équations de [fsrs-rs 7.0.0](https://github.com/open-spaced-repetition/fsrs-rs/tree/v7.0.0) sous [licence BSD-3-Clause](Vendor/FSRS7-LICENSE) avec une rétention cible de 90 %. Les règles de notation et de regroupement sont propres à Bayān.
 
-L’index de recherche est dérivé des 114 fichiers JSON de Bayān par `Outils/recherche.py`. Il conserve les traductions fournies et les marqueurs des gloses de travail. L’exemple de Nuh 71:11 reprend tel quel le français du corpus, y compris son accord à vérifier. Aucune base de données de l’IPA n’est embarquée.
+L’index de recherche est dérivé des 114 fichiers JSON de Bayān par `Outils/recherche.py`. Il conserve les traductions fournies et les marqueurs des gloses de travail. L’exemple de Nuh 71:11 reprend tel quel le français du corpus, y compris son accord à vérifier. Aucune base de données de l’IPA n’est embarquée. Les rapprochements d’orthographe, les fautes corrigées et l’arabe en lettres latines sont calculés sur l’iPhone à partir de ce seul index, par des règles écrites pour Lafzya dans `Search.swift`. Aucun dictionnaire extérieur n’est utilisé.
+
+Les versets semblables et les suites à départager viennent de `echos.json` et `learning.json`, déjà dérivés du même corpus. Les mots proposés dans les exercices viennent de la traduction mot à mot et de `racines.sqlite`.
 
 ## Écoute et commentaires
 

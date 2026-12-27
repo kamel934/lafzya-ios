@@ -57,9 +57,10 @@ mesurer() {
     ' "$1" "$2"
 }
 capture() {
-    local name=$1 pid pause=6
+    local name=$1 pid pause=6 accueilli=YES
     shift
-    pid=$(xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted YES "$@" | awk '{ print $NF }')
+    if [[ "$name" == Guide* ]]; then accueilli=NO; fi
+    pid=$(xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR -welcomeCompleted "$accueilli" "$@" | awk '{ print $NF }')
     case "$name" in
         Ecoute|Explorer|Papier*) pause=11 ;;
     esac
@@ -74,6 +75,7 @@ captures_direct() {
     capture DirectNuit -PageTest -Direct -Nuit
     capture DirectLong -PageTest -Direct -Long
     capture DirectAttente -PageTest -Direct -Attente
+    capture DirectCherche -PageTest -Direct -Cherche
     capture DirectReplie -PageTest -Direct -Replie
     capture DirectOptions -PageTest -Direct -Options
     capture Ailleurs -PageTest -Ailleurs
@@ -81,6 +83,38 @@ captures_direct() {
     capture PapierNuit -PageTest -Papier -Nuit
     capture PapierVide -PageTest -Papier -SansMot
 }
+# Les exercices de vocabulaire, avant et après la réponse.
+captures_exercices() {
+    capture Sens -PageTest -Cartes -Sens
+    capture SensFaux -PageTest -Cartes -Sens -Faux
+    capture Trou -PageTest -Cartes -Trou
+    capture TrouTrouve -PageTest -Cartes -Trou -Trouve -Nuit
+}
+# Tout ce qui aide à apprendre, à retrouver un passage et à garder ses données.
+captures_etude() {
+    captures_exercices
+    capture Semblables -PageTest -Semblables
+    capture SemblablesLong -PageTest -Semblables -Long -Nuit
+    capture Suite -PageTest -Semblables -Suite
+    capture SuiteFaux -PageTest -Semblables -Suite -Faux
+    capture Confusions -PageTest -Confusions
+    capture Recherche -PageTest -Recherche misericorde
+    capture RechercheSon -PageTest -Recherche sirat
+    capture Rappel -PageTest -Rappel -reminder.on YES -reminder.minute 1170
+    capture Sauvegarde -PageTest -Sauvegarde
+    capture GuideGestes -Gestes
+    capture GuideMicro -Micro
+}
+if [[ "${CAPTURES_ETUDE:-false}" == "true" ]]; then
+    captures_etude
+    capture Tafsir -PageTest -Tafsir
+    capture Test -PageTest -Quiz
+    capture Journal -PageTest -Journal
+    capture Reglages -PageTest -Reglages
+    capture Programme -PageTest -Programme -Exemple
+    capture DirectCherche -PageTest -Direct -Cherche
+    exit 0
+fi
 if [[ "${CAPTURES_DIRECT:-false}" == "true" ]]; then
     captures_direct
     exit 0
@@ -119,6 +153,7 @@ if [[ "${CAPTURES_VOCABULAIRE:-false}" == "true" ]]; then
     capture Explorer -PageTest -Cartes -Explorer
     capture Cartes -PageTest -Cartes -DeckDemo
     capture MotsAcquis -PageTest -Cartes -MotsAcquis
+    captures_exercices
     exit 0
 fi
 if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
@@ -147,6 +182,7 @@ if [[ "${CAPTURES_LECTURE:-false}" == "true" ]]; then
     capture FichePassages -PageTest -Fiche -Passages
     capture FicheNuit -PageTest -Fiche -Nuit
     captures_direct
+    captures_etude
     capture Ecoute -PageTest -Fixe -Ecoute
     capture Surligner -PageTest -Surligner -Selection
     # En dernier : cette séance est enregistrée dans le simulateur.

@@ -3,7 +3,7 @@ import Observation
 
 enum Panel: String, Identifiable {
     case home, tafsir, program, planning, quiz, vocabulary, readingLog
-    case emptyReport, report, chapters, search, options, history, bookmarks, stats
+    case emptyReport, report, chapters, search, options, history, bookmarks, similar, reminder, backup
     var id: String { rawValue }
 }
 
@@ -54,6 +54,7 @@ enum ReaderLine: Equatable {
     let quiz = QuizSession()
     // Ouverte à la première fiche de mot, jamais au lancement.
     @ObservationIgnored private(set) lazy var roots = Roots(directory: corpus.mushaf.pdf.deletingLastPathComponent())
+    @ObservationIgnored private(set) lazy var index = SearchIndex(file: corpus.mushaf.pdf.deletingLastPathComponent().appendingPathComponent("recherche.sqlite"))
     var surpriseQueue: [Drill] = []
     private(set) var reading: Reading
     private(set) var position: Position
@@ -66,6 +67,8 @@ enum ReaderLine: Equatable {
         set { routes = newValue.map { [$0] } ?? [] }
     }
     var wantsGuide = false
+    // Une sauvegarde vient de remplacer les données : l’app repart avec un nouveau lecteur.
+    var superseded = false
     var pending: Drill?
     var locator: Position?
     // La position de lecture existe même quand aucun mot n’a été choisi.
@@ -239,12 +242,10 @@ enum ReaderLine: Equatable {
         study.reveal(choice, in: reading)
     }
 
+    // La seule place que désigne la demande, sinon rien.
     func passage(_ query: String) -> Position? {
-        let terms = query.split(separator: ":", omittingEmptySubsequences: false)
-        guard terms.count == 2, let chapter = Int(terms[0].trimmingCharacters(in: .whitespaces)),
-              let verse = Int(terms[1].trimmingCharacters(in: .whitespaces)), verse > 0 else { return nil }
-        let start = Position(chapter: chapter, verse: verse, index: 0)
-        return corpus.mushaf.page(of: start) == nil ? nil : start
+        let places = corpus.landings(query, at: position).list
+        return places.count == 1 ? places[0].position : nil
     }
 
     func goToPage(_ number: Int) {
@@ -374,6 +375,8 @@ enum ReaderLine: Equatable {
         duration = (try? decoder.decode(Duration.self, from: defaults.data(forKey: "reading.duration") ?? Data())) ?? Duration()
         lastSave = duration.total
     }
+
+    static func reads(_ bytes: Data) -> Bool { (try? JSONDecoder().decode(Duration.self, from: bytes)) != nil }
 
     var seconds: Double { duration.total }
     var todaySeconds: Double { Calendar.current.isDateInToday(duration.date) ? duration.today : 0 }

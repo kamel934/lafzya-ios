@@ -9,7 +9,7 @@ xcrun swiftc -swift-version 5 -emit-module -emit-library -module-name FSRS -emit
 # Les contrôles gardent leurs messages complets.
 xcrun swiftc -O -assert-config Debug -wmo -swift-version 5 -I "$work" -L "$work" -lFSRS -lsqlite3 \
     Lafzya/Course.swift Lafzya/Quiz.swift Lafzya/WordSchedule.swift Lafzya/Practice.swift Lafzya/Search.swift Lafzya/Roots.swift Lafzya/Corpus.swift Lafzya/Study.swift \
-    Lafzya/Reader.swift Lafzya/Tafsir.swift Lafzya/Learning.swift Lafzya/Recitation.swift Lafzya/PageFinder.swift Lafzya/PagePrints.swift Tests/main.swift -o "$work/tests"
+    Lafzya/Reader.swift Lafzya/Tafsir.swift Lafzya/Learning.swift Lafzya/Recitation.swift Lafzya/PageFinder.swift Lafzya/PagePrints.swift Lafzya/WordExercise.swift Lafzya/Reminder.swift Lafzya/Backup.swift Tests/main.swift -o "$work/tests"
 "$work/tests"
 xcrun swiftc -swift-version 5 Lafzya/Audio.swift Tests/AudioTest.swift -o "$work/audio-test"
 "$work/audio-test"

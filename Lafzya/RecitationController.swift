@@ -11,8 +11,9 @@ final class RecitationController {
     func simulateLock() { state = .following }
 
     // La traduction en direct sans micro, arrêtée sur le mot demandé.
-    func simulateTranslation(_ reader: Reader, at p: Position?) {
+    func simulateTranslation(_ reader: Reader, at p: Position?, seeking lost: Bool) {
         translating = true
+        seeking = lost
         if let p {
             reader.beginVisit()
             reader.select(p)
@@ -93,10 +94,17 @@ final class RecitationController {
     @ObservationIgnored private var inactivity: Task<Void, Never>?
     // La traduction en direct suit la voix d’un autre, jamais celle de l’utilisateur.
     @ObservationIgnored private var trail = LiveTrail()
+    @ObservationIgnored private var live: TilawaSession?
+    // L’heure du dernier signe de voix. Vide quand l’écoute en cours n’a encore rien entendu.
+    @ObservationIgnored private var voiced: TimeInterval?
+    @ObservationIgnored private var renewing: TimeInterval?
+    @ObservationIgnored private var books: [Int: Reading] = [:]
     private(set) var translating = false
     private(set) var heard: Position?
     // Vrai après quelques secondes sans mot : le français se repose et attend la suite.
     private(set) var quiet = false
+    // Vrai quand la voix récite un passage que Lafzya n’a pas encore trouvé.
+    private(set) var seeking = false
     private(set) var interrupted: Position?
     private var interruptedDrill: Drill?
     private(set) var context = ""
@@ -143,8 +151,9 @@ final class RecitationController {
                 guard let self, let reader else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 if self.translating {
-                    let rest = self.clock.expired(at: now, after: 8)
+                    let rest = self.clock.expired(at: now, after: LiveTrail.rest)
                     if self.quiet != rest { self.quiet = rest }
+                    if let voiced = self.voiced, now - voiced >= LiveTrail.rest { self.renew(since: voiced) }
                     // Une prière compte de longs silences, une salle vide n’en finit pas.
                     guard self.clock.expired(at: now, after: 600) else { continue }
                     self.errorMessage = "La traduction en direct s’est arrêtée après dix minutes sans récitation."
@@ -344,29 +353,47 @@ final class RecitationController {
         keepTail = false
         errorMessage = nil
         trail = LiveTrail()
+        voiced = nil
+        renewing = nil
+        seeking = false
         heard = nil
         translating = true
         state = .preparing
         worker = Task {
             var mic: LocalMicrophone?
-            var session: TilawaSession?
             var failure: String?
             do {
                 let model = try await loadModel(at: reader.corpus.mushaf.pdf.deletingLastPathComponent())
                 try Task.checkCancellation()
-                let live = try await model.startFreeRecitation(policy: SessionPolicy(pronunciation: nil))
-                session = live
-                try Task.checkCancellation()
-                let events = live.events
-                mic = try await LocalMicrophone.open(live, capture: false)
-                capture = mic
-                startClock(reader)
-                try Task.checkCancellation()
-                state = .searching
-                for try await event in events {
+                while true {
+                    let session = try await model.startFreeRecitation(policy: SessionPolicy(pronunciation: nil))
+                    live = session
                     try Task.checkCancellation()
-                    if case .position(let point) = event { follow(point, reader: reader) }
-                    if reader.failed { break }
+                    let events = session.events
+                    if let mic {
+                        // Le son reçu depuis le dernier mot, sans la fin de ce mot.
+                        let silence = ProcessInfo.processInfo.systemUptime - (renewing ?? 0)
+                        renewing = nil
+                        mic.pass(to: session, last: silence - 0.8)
+                    } else {
+                        let input = try await LocalMicrophone.open(session, capture: false)
+                        mic = input
+                        capture = input
+                        startClock(reader)
+                        try Task.checkCancellation()
+                        state = .searching
+                    }
+                    do {
+                        for try await event in events {
+                            try Task.checkCancellation()
+                            if case .position(let point) = event, renewing == nil { follow(point, reader: reader) }
+                            if reader.failed { break }
+                        }
+                    } catch {
+                        // Une écoute que l’on vient de fermer peut se plaindre : la suivante la remplace.
+                        guard renewing != nil, !(error is CancellationError) else { throw error }
+                    }
+                    guard renewing != nil, !Task.isCancelled, !reader.failed else { break }
                 }
             } catch is CancellationError {
                 // Arrêté par l’utilisateur ou par le silence.
@@ -375,20 +402,41 @@ final class RecitationController {
             inactivity = nil
             reader.endVisit()
             state = .stopping
-            if let mic { _ = try? await mic.stop() } else { _ = try? await session?.end() }
+            if let mic { _ = try? await mic.stop() } else { _ = try? await live?.end() }
             if !Task.isCancelled { errorMessage = failure }
             capture = nil
+            live = nil
+            books = [:]
             translating = false
             quiet = false
+            seeking = false
             state = .off
             worker = nil
         }
     }
 
+    // Plus personne ne récite : l’écoute en cours se ferme, une neuve attend la suite.
+    private func renew(since moment: TimeInterval) {
+        voiced = nil
+        renewing = moment
+        seeking = false
+        trail.restart()
+        books = [:]
+        live?.dispose()
+    }
+
     private func follow(_ point: PositionEvent, reader: Reader) {
-        guard point.state == .locked, let word = point.observed.first?.word,
-              let next = Self.locate(word, in: reader), trail.hear(next, at: point.timeMs) else { return }
-        clock.heard(at: ProcessInfo.processInfo.systemUptime)
+        let now = ProcessInfo.processInfo.systemUptime, certain = point.state == .locked
+        if point.observed.isEmpty { guard point.state == .lost, voiced != nil else { return } } else { voiced = now }
+        let guesses = point.observed.prefix(certain ? 1 : point.observed.count).compactMap { hit -> LiveGuess? in
+            guard let word = Self.locate(hit.word, in: reader), let first = Self.locate(hit.span.start, in: reader) else { return nil }
+            return LiveGuess(word: word, first: first, confidence: hit.confidence)
+        }
+        let chapters = reader.corpus.chapters
+        let moved = trail.hear(guesses, certain: certain, words: { self.text(of: $0, reader) }, count: { chapters[$0 - 1].count })
+        if seeking != trail.lost { seeking = trail.lost }
+        guard moved, let next = trail.place else { return }
+        clock.heard(at: now)
         if quiet { quiet = false }
         guard heard != next else { return }
         // La page ne quitte sa lecture qu’au premier mot entendu.
@@ -397,6 +445,15 @@ final class RecitationController {
         guard reader.position == next else { return }
         heard = next
         state = .following
+    }
+
+    // Les mots d’un verset sans leurs signes, pour reconnaître les mêmes mots ailleurs.
+    private func text(of p: Position, _ reader: Reader) -> [String] {
+        let chapters = reader.corpus.chapters
+        guard chapters.indices.contains(p.chapter - 1), (1...chapters[p.chapter - 1].count).contains(p.verse) else { return [] }
+        let book = books[p.chapter] ?? (p.chapter == reader.reading.chapter.id ? reader.reading : try? reader.corpus.read(p.chapter))
+        books[p.chapter] = book
+        return book?.verse(p.verse).words.map { LocalSearch.fold($0.arabic) } ?? []
     }
 
     private static func locate(_ word: WordRef, in reader: Reader) -> Position? {

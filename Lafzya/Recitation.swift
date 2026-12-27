@@ -23,35 +23,113 @@ enum ListeningState: Equatable {
     case off, preparing, searching, ambiguous, following, stopping
 }
 
+// Un mot que le moteur croit entendre, et le premier mot du passage où il le place.
+struct LiveGuess {
+    let word: Position
+    let first: Position
+    var confidence = 1.0
+}
+
 // La traduction en direct suit la voix d’un autre : un imam, une radio, une vidéo.
-// Un mot qui continue le passage est suivi aussitôt. Après un silence, le moteur poursuit parfois
-// de lui-même la récitation déjà finie : la suite doit alors se confirmer. Un saut aussi.
+// Un mot certain qui continue le passage est suivi aussitôt, un saut se confirme au mot suivant.
+// Avant d’être certain, le moteur propose plusieurs passages. La suite du verset affiché, la basmala
+// ou un refrain de la même sourate suffisent alors : le français n’attend pas pour rien.
 struct LiveTrail {
+    // Après un long silence, le moteur poursuit parfois de lui-même la récitation déjà finie.
+    // Une écoute neuve le remplace : elle n’a aucun souvenir.
+    static let rest = 8.0
+    // Au-delà, le moteur n’a encore rien reconnu.
+    private static let limit = 48
+
     private(set) var place: Position?
-    private var heard = 0.0
+    // Vrai quand la voix dit autre chose que le verset affiché, sans que son passage soit déjà trouvé.
+    private(set) var lost = false
+    private var fresh = true
     private var run: [Position] = []
 
-    // Le temps est celui de l’audio reçu, en millisecondes.
-    mutating func hear(_ next: Position, at ms: Double) -> Bool {
-        // La basmala ouvre presque toutes les sourates : elle ne ramène pas à la première page.
-        if let place, place.chapter != 1, next.key == Position.start.key { return false }
-        // Le moteur redonne parfois le dernier mot dans un silence : personne n’a récité.
-        if next == place && run.isEmpty { return false }
-        let need: Int
-        if let place { need = !next.follows(place) ? 2 : ms - heard < 8000 ? 1 : 4 } else { need = 1 }
-        if let last = run.last, next.follows(last) { run.append(next) } else { run = [next] }
-        guard run.count >= need else { return false }
+    mutating func restart() {
+        fresh = true
+        lost = false
+        run = []
+    }
+
+    // `words` donne les mots arabes d’un verset, sans leurs signes, et `count` le nombre de versets d’une sourate.
+    mutating func hear(_ guesses: [LiveGuess], certain: Bool, words: (Position) -> [String], count: (Int) -> Int) -> Bool {
+        let next = guesses.isEmpty ? nil : certain ? confirm(guesses[0], count) : settle(guesses, words, count)
+        guard let next else {
+            if !certain { lost = place == nil || !guesses.contains { $0.word == place } }
+            return false
+        }
+        lost = false
+        guard next != place else { return false }
         place = next
-        heard = ms
+        fresh = false
         run = []
         return true
+    }
+
+    private mutating func confirm(_ best: LiveGuess, _ count: (Int) -> Int) -> Position? {
+        let next = best.word
+        // Le moteur redonne parfois le dernier mot dans un silence : personne n’a récité.
+        if next == place { run = []; return nil }
+        // La basmala ouvre presque toutes les sourates : elle ne ramène pas à la première page.
+        if let place, !fresh, place.chapter != 1, next.key == Position.start.key { return nil }
+        if let last = run.last, next.follows(last, count) { run.append(next) } else { run = [next] }
+        guard let place, !fresh, !next.follows(place, count) else { return next }
+        // Le passage reconnu partait du verset affiché : il en est la suite, même quelques versets plus loin.
+        if best.first.follows(place, count), next.chapter == place.chapter, next.order > place.order { return next }
+        return run.count > 1 ? next : nil
+    }
+
+    private func settle(_ guesses: [LiveGuess], _ words: (Position) -> [String], _ count: (Int) -> Int) -> Position? {
+        guard guesses.count < Self.limit else { return nil }
+        if let place {
+            let next = guesses.filter { guess in
+                guard guess.confidence >= 0.05, guess.word.follows(place, count) else { return false }
+                // Un seul mot ne suffit pas, et un verset ne commence pas par son milieu.
+                return (guess.word.key == place.key || guess.word.index < 6)
+                    && (guess.word.key != guess.first.key || guess.word.index > guess.first.index)
+            }.map(\.word).min { $0.order < $1.order }
+            if let next { return next }
+        }
+        let start = Position.start
+        if fresh, guesses.count <= 16, place?.key != start.key {
+            let opening = guesses.first { guess in
+                guess.word.key == start.key && guess.first.key == start.key && (guess.first == start || guess.word.index > 1)
+            }
+            if let opening { return opening.word }
+        }
+        guard run.isEmpty, let best = guesses.first else { return nil }
+        // Les mêmes mots existent ailleurs dans le Coran : s’ils suivent le verset affiché, c’est lui qui continue.
+        if let place, best.word.key == best.first.key, best.word.index > best.first.index {
+            let text = words(best.word)
+            if text.indices.contains(best.word.index), let next = follow(place, Array(text[best.first.index...best.word.index]), words) { return next }
+        }
+        // Un refrain : partout le même mot du verset, dans une seule sourate.
+        guard guesses.count > 1, best.word.index > 1, best.word.chapter != place?.chapter,
+              guesses.allSatisfy({ $0.word.chapter == best.word.chapter && $0.word.index == best.word.index }) else { return nil }
+        return guesses.map(\.word).min { $0.order < $1.order }
+    }
+
+    // Où ces mots continuent-ils le verset affiché ? Plus loin dans ce verset, sinon au début du suivant.
+    private func follow(_ place: Position, _ heard: [String], _ words: (Position) -> [String]) -> Position? {
+        let verse = words(place), size = heard.count
+        for start in max(0, place.index + 1 - size)...(place.index + 1) where start + size > place.index && start + size <= verse.count {
+            if Array(verse[start..<(start + size)]) == heard {
+                return Position(chapter: place.chapter, verse: place.verse, index: start + size - 1)
+            }
+        }
+        let next = Position(chapter: place.chapter, verse: place.verse + 1, index: size - 1)
+        return Array(words(next).prefix(size)) == heard ? next : nil
     }
 }
 
 private extension Position {
-    // Plus loin dans le même verset, ou dans le verset d’après.
-    func follows(_ p: Position) -> Bool {
-        chapter == p.chapter && (verse == p.verse ? index >= p.index : verse == p.verse + 1)
+    // Plus loin dans le même verset, dans le verset d’après, ou au début de la sourate d’après.
+    // Dans une prière, n’importe quel passage peut suivre la Fatiha.
+    func follows(_ p: Position, _ count: (Int) -> Int) -> Bool {
+        if chapter == p.chapter { return verse == p.verse ? index >= p.index : verse == p.verse + 1 }
+        return p.chapter != 1 && chapter == p.chapter + 1 && verse == 1 && p.verse == count(p.chapter)
     }
 }
 

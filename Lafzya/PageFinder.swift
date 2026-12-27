@@ -425,11 +425,13 @@ struct Tint {
     let columns: Int
     let rows: Int
     let values: [Float]
+    // La clarté des mêmes cases : l’ombre rougit un peu le papier en l’assombrissant.
+    let lights: [Float]
 
     // La couleur de la vidéo : pour chaque point, un octet de bleu et un octet de rouge, autour de 128.
     init(light: GrayImage, color: UnsafePointer<UInt8>, stride: Int) {
         let side = Self.side, columns = light.width / side, rows = light.height / side
-        var cells = [SIMD2<Float>](repeating: .zero, count: columns * rows)
+        var cells = [SIMD3<Float>](repeating: .zero, count: columns * rows)
         for r in 0..<rows {
             for c in 0..<columns {
                 var y: Int32 = 0, blue: Int32 = 0, red: Int32 = 0
@@ -441,21 +443,24 @@ struct Tint {
                     }
                 }
                 let v = Float(y), b = Float(blue), d = Float(red)
-                cells[r * columns + c] = SIMD2(v + 1.5748 * d, v - 0.1873 * b - 0.4681 * d)
+                cells[r * columns + c] = SIMD3(v + 1.5748 * d, v - 0.1873 * b - 0.4681 * d, v)
             }
         }
         // Chaque case avec ses voisines : dans l’ombre, le grain de l’image a lui aussi des couleurs.
-        var values = [Float](repeating: 1, count: columns * rows)
+        var values = [Float](repeating: 1, count: columns * rows), lights = values
         for r in 0..<rows {
             for c in 0..<columns {
-                var sum = SIMD2<Float>(repeating: 1)
-                for y in max(0, r - 1)...min(rows - 1, r + 1) { for x in max(0, c - 1)...min(columns - 1, c + 1) { sum += cells[y * columns + x] } }
+                let ys = max(0, r - 1)...min(rows - 1, r + 1), xs = max(0, c - 1)...min(columns - 1, c + 1)
+                var sum = SIMD3<Float>(repeating: 1)
+                for y in ys { for x in xs { sum += cells[y * columns + x] } }
                 values[r * columns + c] = max(1, sum.x) / max(1, sum.y)
+                lights[r * columns + c] = sum.z / Float(ys.count * xs.count * side * side)
             }
         }
         self.columns = columns
         self.rows = rows
         self.values = values
+        self.lights = lights
     }
 
     func at(_ p: Spot) -> Float { values[max(0, min(rows - 1, Int(p.y) / Self.side)) * columns + max(0, min(columns - 1, Int(p.x) / Self.side))] }
@@ -951,6 +956,10 @@ struct PaperReader {
     // La main au dernier mot rendu. Un doigt immobile n’en montre pas un autre en tremblant.
     // Après un mot touché à l’écran, la main déjà posée tient le livre, sur cette page et sur les suivantes.
     private var still: (page: Int, tip: Spot?, word: Position, holds: Bool)?
+    // Un pouce posé à plat au bord de la page tient le livre : il ne montre rien tant qu’il n’avance pas.
+    private var thumb: (page: Int, tip: Spot)?
+    // Vrai tant qu’aucun doigt ne montre un mot.
+    private var free = true
     // Les images de suite où la page se voit sans aucun doigt.
     private var bare = 0
     // La couleur du dernier doigt sûr, celui qui cachait des lettres.
@@ -970,10 +979,12 @@ struct PaperReader {
         let looks = tracker.look(shot).compactMap { sight in printed(sight.sheet).map { PaperLook(sight: sight, printed: $0) } }
         // Un doigt peut traverser une page pour montrer un mot de l’autre : son bout est le plus haut des deux.
         let hands = looks.compactMap { look in Finger(shot, tint, on: look, like: skin).map { (look: look, finger: $0, tip: look.sight.onPhoto($0.tip)) } }
-        let hand = hands.filter { shows($0.tip) }.min { $0.tip.y < $1.tip.y }
+        if hands.isEmpty, bare >= 2 { thumb = nil }
+        let hand = hands.filter { shows($0.tip) && !holds($0.finger, on: $0.look.page) }.min { $0.tip.y < $1.tip.y }
         if let finger = hand?.finger, finger.hides { skin = finger.red }
         // Sans page, rien ne dit si le doigt est parti. Sans doigt, le prochain qui arrive montrera un mot.
         bare = looks.isEmpty || hand != nil ? 0 : bare + 1
+        free = hand == nil && (free || bare >= 3)
         if bare >= 3, let hand = still { still = hand.holds ? (looks[0].page, nil, hand.word, true) : nil }
         var word = looks.isEmpty ? nil : pointing.see(hand.flatMap { aimed($0.look, $0.finger, among: looks) })
         if let hand, let word { still = (hand.look.page, hand.finger.tip, word, false) }
@@ -987,6 +998,18 @@ struct PaperReader {
             touched = found != nil || touch.tries == 0 ? nil : (touch.spot, touch.tries - 1)
         }
         return (looks, word)
+    }
+
+    // Le pouce qui tient le livre était là avant le premier doigt, et il reste à sa place.
+    private mutating func holds(_ finger: Finger, on page: Int) -> Bool {
+        guard finger.flat, finger.length < 100 else { return false }
+        if let thumb, thumb.page == page {
+            if (finger.tip - thumb.tip).square < 3600 { return true }
+            self.thumb = nil
+            return false
+        }
+        if free { thumb = (page, finger.tip) }
+        return free
     }
 
     // Le mot sous ce doigt, ou le dernier rendu tant que la main n’a pas bougé.
@@ -1027,6 +1050,7 @@ struct Finger {
     let length: Double  // combien il avance sur le texte
     let red: Float      // sa couleur, à côté de celle du papier
     let hides: Bool     // vrai quand des lettres ont disparu dessous
+    let flat: Bool      // vrai quand il entre par le côté, presque à l’horizontale
     // Le mot montré est juste au-dessus du doigt.
     var aim: Spot { tip - Spot(0, 30) }
 
@@ -1042,6 +1066,7 @@ struct Finger {
             return q.x > left && q.x < right && q.y > top && q.y < foot + 72 ? q : nil
         }
         var inside = spots.indices.filter { spots[$0] != nil }
+        let whole = spots
         // La couleur du papier se lit sur les mots reconnus, celle de la peau sur la partie la plus rouge, grande comme un bout de doigt.
         let paper = sight.marks.map { tint.at($0.photo) }.sorted()
         guard paper.count >= 4, let center = inside.dropFirst(inside.count / 2).first, let q = spots[center] else { return nil }
@@ -1053,13 +1078,17 @@ struct Finger {
             let under = spots[i]!.y - foot
             if under > 0 { strips[Int(under / 8)].append(tint.values[i]) }
         }
-        if let red = strips.firstIndex(where: { !$0.isEmpty && $0.sorted()[$0.count / 3] > 1.08 * white }) {
+        let grounds = strips.map { $0.isEmpty ? white : max(white, $0.sorted()[$0.count / 3]) }
+        if let red = grounds.firstIndex(where: { $0 > 1.08 * white }) {
             for i in inside where spots[i]!.y > foot + Double(red * 8) { spots[i] = nil }
             inside = inside.filter { spots[$0] != nil }
         }
         let reds = inside.map { tint.values[$0] / white }.sorted(by: >), rank = Int(500 / (unit * unit))
         guard rank < reds.count, reds[rank] > 1.05 else { return nil }
         let least = white * (1 + max(0.05, 0.3 * (reds[rank] - 1)))
+        // L’ombre du doigt rougit le papier à mesure qu’elle l’assombrit : une case sombre doit être plus rouge pour être de la peau.
+        let lit = inside.map { tint.lights[$0] }.sorted()[inside.count * 3 / 4]
+        func fleshy(_ i: Int) -> Bool { tint.values[i] > max(least, white * (1.02 + 0.28 * max(0, 1 - tint.lights[i] / lit))) }
         // Les lettres vues sur la photo, et celles que la page imprimée porte au même endroit.
         var seen = [Int](repeating: 0, count: spots.count), expected = seen
         for i in inside {
@@ -1068,7 +1097,7 @@ struct Finger {
         }
         let clear = Double(seen.reduce(0, +)) / Double(max(1, expected.reduce(0, +)))
         // Dans l’ombre, le papier rougit aussi, mais on y voit encore des lettres.
-        let warm = spots.indices.map { spots[$0] != nil && tint.values[$0] > least && (seen[$0] < 25 || tint.values[$0] > 1.25 * white) }
+        let warm = spots.indices.map { spots[$0] != nil && fleshy($0) && (seen[$0] < 25 || tint.values[$0] > 1.25 * white) }
         // Un doigt est large : une lettre en couleur ou un filet du cadre ne le sont pas.
         let reach = max(1, Int(12 / unit))
         func sums(_ on: (Int) -> Bool) -> [Int32] {
@@ -1090,7 +1119,7 @@ struct Finger {
         let cold = sums { spots[$0] != nil && !warm[$0] }
         let core = warm.indices.map { warm[$0] && count(cold, $0) == 0 }, near = sums { core[$0] }
         var thick = warm.indices.map { warm[$0] && count(near, $0) > 0 }
-        var best: (length: Double, tip: Spot, gate: Double, red: Float, hides: Bool)?
+        var best: (length: Double, tip: Spot, gate: Double, red: Float, hides: Bool, flat: Bool)?
         for start in thick.indices where thick[start] {
             var cells = [start], next = 0, doors: [Spot] = []
             thick[start] = false
@@ -1110,26 +1139,30 @@ struct Finger {
             let gate = doors.reduce(Spot(), +) / Double(doors.count), places = cells.map { spots[$0]! }
             // Le titre d’une sourate, en couleur, est une bande large et basse.
             let xs = places.map(\.x), ys = places.map(\.y)
-            guard xs.max()! - xs.min()! < 220 || ys.max()! - ys.min()! > 70 else { continue }
+            let width = xs.max()! - xs.min()!
+            guard width < 220 || ys.max()! - ys.min()! > 70 else { continue }
             let far = places.max { ($0 - gate).square < ($1 - gate).square }!, length = (far - gate).square.squareRoot()
             guard length > (gate.y > foot ? 10 : 16), length > best?.length ?? 0 else { continue }
             // Une teinte à peine rouge ne suffit pas : il faut que des lettres aient disparu à l’intérieur. Le bord du doigt, lui, ressemble à de l’encre.
             let red = cells.map { tint.values[$0] / white }.sorted()[cells.count / 2], inner = cells.filter { core[$0] }
             let gone = inner.reduce(0) { $0 + expected[$1] }
             let hidden = gone > 150 && Double(inner.reduce(0) { $0 + seen[$1] }) < 0.5 * clear * Double(gone)
-            // Un doigt pâle déjà vu sur des lettres est reconnu aussi dans la marge, où il n’en cache aucune.
-            guard red > 1.15 || hidden || skin.map({ red > 1 + 0.75 * ($0 - 1) }) ?? false else { continue }
+            // Sous la dernière ligne, il n’en cache aucune : un doigt pâle s’y reconnaît à sa largeur, ou parce qu’on l’a déjà vu sur des lettres.
+            let below = gate.y > foot && width < 130 && red > 1.07
+            guard red > 1.15 || hidden || below || skin.map({ red > 1 + 0.75 * ($0 - 1) }) ?? false else { continue }
             // La dernière phalange seulement : le reste d’un doigt penché peut être plus haut que son bout.
-            let axis = (far - gate) / length, slanted = length >= 70
+            let slanted = length >= 70, way = (far - gate) / length
+            let axis = slanted ? way : Self.slant(whole, tint, grounds, red: red * white, below: ys.min()! + 16, foot: foot, near: xs.reduce(0, +) / Double(xs.count), unit: unit)
             func reach(_ p: Spot, _ way: Spot) -> Double { (p.x * way.x + p.y * way.y) / way.square.squareRoot() }
-            let last = slanted ? places.filter { reach($0 - gate, axis) > length - 50 } : places
+            let last = slanted ? places.filter { reach($0 - gate, way) > length - 50 } : places
             let high = last.map(\.y).sorted()[min(5, last.count - 1)]
             // Le bout d’un doigt penché est entre son point le plus haut et le plus avancé.
-            let lean = slanted ? axis * 0.5 - Spot(0, 1) : Spot(0, -1)
+            let lean = axis.map { $0 * 0.5 - Spot(0, 1) } ?? Spot(0, -1)
             let summit = last.map { reach($0, lean) }.sorted(by: >)[min(5, last.count - 1)], crest = last.filter { reach($0, lean) > summit - 10 }
             // Trop bas, il ne montre plus la dernière ligne.
             guard high < foot + 30 else { continue }
-            best = (length, Spot(crest.reduce(0) { $0 + $1.x } / Double(crest.count), high), gate.y, red, hidden)
+            let drift = places.reduce(Spot(), +) / Double(places.count) - gate
+            best = (length, Spot(crest.reduce(0) { $0 + $1.x } / Double(crest.count), high), gate.y, red, hidden, abs(drift.x) > 4 * abs(drift.y))
         }
         guard let best else { return nil }
         // Les mots suivent le papier bombé, le doigt aussi.
@@ -1137,6 +1170,26 @@ struct Finger {
         length = best.length - max(0, best.gate - foot)
         red = best.red
         hides = best.hides
+        flat = best.flat
+    }
+
+    // Un doigt court ne montre que son bout sur le texte. Son inclinaison se lit plus bas, sur le cadre et la marge :
+    // le milieu de la peau, bande par bande.
+    private static func slant(_ spots: [Spot?], _ tint: Tint, _ grounds: [Float], red: Float, below top: Double, foot: Double, near: Double, unit: Double) -> Spot? {
+        var bands = [(sum: Spot, count: Int)](repeating: (Spot(), 0), count: 16)
+        for (i, spot) in spots.enumerated() {
+            guard let q = spot, q.y > top, abs(q.x - near) < 130 else { continue }
+            let ground = grounds[max(0, min(8, Int((q.y - foot) / 8)))], band = Int((q.y - top) / 8)
+            // Sur un cadre aussi rouge que la peau, rien ne se distingue.
+            guard band < bands.count, red > 1.1 * ground, tint.values[i] > (ground + red) / 2 else { continue }
+            bands[band] = (bands[band].sum + q, bands[band].count + 1)
+        }
+        let middles = bands.filter { Double($0.count) * unit * unit > 160 }.map { $0.sum / Double($0.count) }
+        guard middles.count >= 3 else { return nil }
+        let mean = middles.reduce(Spot(), +) / Double(middles.count)
+        let across = middles.reduce(0) { $0 + ($1.x - mean.x) * ($1.y - mean.y) }, down = middles.reduce(0) { $0 + ($1.y - mean.y) * ($1.y - mean.y) }
+        let way = Spot(-max(-2, min(2, across / down)), -1)
+        return way / way.square.squareRoot()
     }
 }
 

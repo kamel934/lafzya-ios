@@ -29,8 +29,10 @@ struct PanelView: View {
         case .history: WordHistory(reader:reader)
         case .vocabulary: WordCardsHome(reader: reader)
         case .readingLog: ReadingLogView(reader: reader)
-        case .stats: StatisticsView(reader: reader)
+        case .similar: SimilarVerses(reader: reader, position: reader.position)
         case .bookmarks: BookmarksView(reader: reader)
+        case .reminder: ReminderView(reader: reader)
+        case .backup: BackupView(reader: reader)
         }
     }
 
@@ -46,6 +48,10 @@ struct PanelView: View {
                 NavigationLink { appearance.navigationTitle("Lecture et apparence") } label: {
                     Label("Moushaf, tajwid et affichage", systemImage: "book")
                 }
+            }
+            Section {
+                NavigationLink(value: Panel.reminder) { ReminderRow() }
+                NavigationLink(value: Panel.backup) { Label("Sauvegarde", systemImage: "externaldrive") }
             }
             StudySettings(reader: reader, study: reader.study)
             Section {
@@ -96,6 +102,7 @@ struct PanelView: View {
                 Label("Touchez l’œil pour cacher les versets. Le micro révèle le passage au fil de votre voix.", systemImage: "eye.slash")
                 Label("« Voir un mot » dévoile le prochain mot. « Voir un verset » dévoile la suite jusqu’à la fin du verset.", systemImage: "text.magnifyingglass")
                 Label("Maintenez le doigt sur un mot pour lire son sens dans le verset. Touchez ensuite le mot orange pour ouvrir sa fiche : sa racine, les autres mots de cette racine et tous ses passages.", systemImage: "hand.tap")
+                Label("Dans le tafsir, « Versets semblables » montre ce qui change d’un passage à l’autre et vous entraîne à ne plus les confondre.", systemImage: "arrow.triangle.branch")
                 Label("Pour surligner, maintenez un mot, glissez jusqu’au dernier puis validez. Vous pouvez aussi passer par Options.", systemImage: "highlighter")
                 Label("Options ouvre le tafsir, les erreurs, les progrès, le programme, le vocabulaire et les réglages.", systemImage: "square.grid.2x2")
                 Label("Touchez le nom de la sourate pour choisir une page, une sourate ou un verset. Vos marque-pages et surlignages y sont aussi.", systemImage: "bookmark")
@@ -126,6 +133,7 @@ struct PassagePicker: View {
     let startSearching: Bool
     @State private var query = ""
     @FocusState private var searching: Bool
+    @State private var unknown = false
     @State private var tab = 0
     @AppStorage("passage.descending") private var descending = false
     @AppStorage("passage.recited") private var recited = false
@@ -165,7 +173,16 @@ struct PassagePicker: View {
         }
         .foregroundStyle(Color(uiColor: palette.ink))
         .scrollDismissesKeyboard(.immediately)
-        .onAppear { searching = startSearching }
+        .onAppear {
+            searching = startSearching
+            #if DEBUG && targetEnvironment(simulator)
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-Recherche"), i + 1 < args.count { query = args[i + 1] }
+            #endif
+        }
+        .onChange(of: term) { unknown = false }
+        // L’index se prépare dès que le clavier s’ouvre.
+        .task(id: searching) { if searching { try? await reader.index.prepare() } }
     }
 
     private var recents: some View {
@@ -340,32 +357,22 @@ struct PassagePicker: View {
     }
 
     private var results: some View {
-        let list = term.contains(":") ? [] : reader.corpus.chapters.filter { $0.matches(term) }
-        let number = Int(term) ?? 0
-        let target = reader.passage(term)
+        let places = reader.corpus.landings(term, at: reader.position)
+        let list = reader.corpus.chapters.filter { $0.matches(term) }
+        let words = !term.contains { $0.isNumber }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let p = target {
-                    result("\(reader.corpus.chapters[p.chapter - 1].name) · Verset \(p.verse)") {
-                        reader.open(p.chapter, at: p)
-                    }
+                ForEach(places.list) { place in
+                    result(place.title) { reader.open(place.position.chapter, at: place.position) }
                 }
-                if (1...604).contains(number) {
-                    result("Page \(number)") { reader.goToPage(number) }
-                    if number <= reader.reading.chapter.count {
-                        result("\(reader.reading.chapter.name) · Verset \(number)") {
-                            let id = reader.position.chapter
-                            reader.open(id, at: Position(chapter: id, verse: number, index: 0))
-                        }
-                    }
-                } else if target == nil && list.isEmpty && (term.contains(":") || Int(term) != nil) {
-                    Text("Saisis une référence comme 71:15 ou une page de 1 à 604.")
+                if let hint = places.hint {
+                    Text(hint).font(.subheadline).foregroundStyle(palette.muted).padding()
+                } else if places.list.isEmpty && list.isEmpty && !words {
+                    Text("Tapez une référence comme 71:15 ou Nuh 15, ou une page de 1 à \(reader.corpus.mushaf.pages.count).")
                         .font(.subheadline).foregroundStyle(palette.muted).padding()
                 }
-                ForEach(list) { item in chapterRow(item) }
-                if !term.contains(":") && Int(term) == nil && !term.isEmpty {
-                    LexicalResults(reader: reader, query: term)
-                }
+                ForEach(list.isEmpty && words && unknown ? reader.corpus.closeChapters(term) : list) { item in chapterRow(item) }
+                if words { LexicalResults(reader: reader, query: term, unknown: $unknown) }
             }.padding(.horizontal, 12)
         }
     }

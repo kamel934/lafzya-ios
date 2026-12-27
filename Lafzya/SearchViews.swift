@@ -3,64 +3,43 @@ import SwiftUI
 struct LexicalResults: View {
     let reader: Reader
     let query: String
-    var concordance = false
-    @State private var variants = false
+    // Rien ne porte exactement ce qui est tapé : l’écran peut alors proposer des sourates au nom voisin.
+    @Binding var unknown: Bool
     @State private var limit = 12
-    @State private var first: [SearchHit] = []
-    @State private var second: [SearchHit] = []
+    @State private var answer = SearchAnswer()
     @State private var loading = true
     @State private var failed = false
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
-            if concordance {
-                Picker("Forme", selection: $variants) {
-                    Text("À l’identique").tag(false)
-                    Text("Variantes").tag(true)
-                }.pickerStyle(.segmented)
-                if variants {
-                    Text("Autres graphies après retrait des signes et des voyelles. Le sens et la racine peuvent différer.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            if loading && first.isEmpty && second.isEmpty {
+            if loading && empty {
                 ProgressView().frame(maxWidth: .infinity)
             } else if failed {
                 Text("Index de recherche indisponible.").foregroundStyle(.secondary)
-            } else if first.isEmpty && second.isEmpty {
-                Text(concordance ? "Aucune autre occurrence pour cette forme." : "Aucun passage trouvé.")
-                    .foregroundStyle(.secondary)
+            } else if empty {
+                Text("Aucun passage trouvé. Essayez un seul mot, en français ou en arabe.").foregroundStyle(.secondary)
             } else {
-                if !first.isEmpty {
-                    section(concordance ? "Autres passages" : "Dans les mots", first)
+                if let note = answer.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                if !answer.words.hits.isEmpty {
+                    section(answer.spoken ? "Mots qui se prononcent ainsi" : "Dans les mots", answer.words)
                 }
-                if !second.isEmpty { section("Dans les versets", second) }
-                if max(first.count, second.count) > limit {
+                if !answer.verses.hits.isEmpty { section("Dans les versets", answer.verses) }
+                if max(answer.words.count, answer.verses.count) > limit {
                     Button("Afficher la suite") { limit += 24 }.padding(.vertical, 10)
                 }
             }
         }
         .padding(.vertical, 10)
         .onChange(of: query) { _,_ in limit = 12 }
-        .onChange(of: variants) { _,_ in limit = 12 }
-        .task(id: "\(query)/\(variants)/\(limit)") {
-            let path = reader.corpus.mushaf.pdf.deletingLastPathComponent().appendingPathComponent("recherche.sqlite")
-            let text = query, matching = concordance, count = limit + 2, variant = variants
-            let here = reader.position
+        .task(id: "\(query)/\(limit)") {
             loading = true
             failed = false
-            if limit == 12 { first = []; second = [] }
             do {
-                if !matching { try await Task.sleep(for: .milliseconds(220)) }
-                let results = try await Task.detached(priority: .userInitiated) {
-                    let scope: LocalSearch.Scope = matching ? (variant ? .variants : .identical) : .word
-                    let a = try LocalSearch.find(text, in: path, scope: scope, limit: count)
-                    let b = matching ? [] : try LocalSearch.find(text, in: path, scope: .translation, limit: count)
-                    return (a,b)
-                }.value
+                try await Task.sleep(for: .milliseconds(180))
+                let result = try await reader.index.search(query, limit: limit)
                 try Task.checkCancellation()
-                first = results.0.filter { !matching || $0.position != here }
-                second = results.1
+                answer = result
+                unknown = result.note != nil || empty
             } catch {
                 if Task.isCancelled { return }
                 failed = true
@@ -69,10 +48,23 @@ struct LexicalResults: View {
         }
     }
 
-    private func section(_ title: String, _ hits: [SearchHit]) -> some View {
+    private var empty: Bool { answer.words.hits.isEmpty && answer.verses.hits.isEmpty }
+
+    // Le français du verset, avec les mots trouvés en gras.
+    private func meaning(_ text: String, _ palette: Palette) -> Text {
+        var result = Text(""), start = text.startIndex
+        for range in Spelling.marks(answer.found, in: text) {
+            result = result + Text(text[start..<range.lowerBound])
+            result = result + Text(text[range]).bold().foregroundStyle(palette.accent)
+            start = range.upperBound
+        }
+        return result + Text(text[start...])
+    }
+
+    private func section(_ title: String, _ part: SearchAnswer.Part) -> some View {
         let palette = Palette(night: reader.night)
         return Section {
-            ForEach(hits.prefix(limit)) { row in
+            ForEach(part.hits) { row in
                 let p = row.position
                 Button {
                     reader.study.mask(false, at: p)
@@ -94,13 +86,14 @@ struct LexicalResults: View {
                         }
                         Text(row.passage).font(.custom(Typeface.hafs, fixedSize: 23))
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                        Text(row.meaning).font(.system(.subheadline, design: .serif)).lineSpacing(3)
+                        meaning(row.meaning, palette).font(.system(.subheadline, design: .serif)).lineSpacing(3)
                     }.padding(.vertical, 6).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Divider()
             }
         } header: {
-            Text(title).font(.subheadline.bold()).foregroundStyle(palette.muted)
+            Text("\(title)  ·  \(part.count)").font(.subheadline.bold()).foregroundStyle(palette.muted)
+                .accessibilityLabel("\(title), \(part.count) \(part.count > 1 ? "résultats" : "résultat")")
         }
     }
 }

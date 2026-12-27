@@ -417,21 +417,6 @@ precondition(Rule.madda_obligatory_monfasel.highlight == .obligatory)
 precondition(Rule.madda_necessary.highlight == .necessary)
 print("OK — 8 teintes de tajwid de jour et de nuit, 18 règles pour le mot agrandi.")
 
-let searchFile = URL(fileURLWithPath: "Lafzya/Corpus/recherche.sqlite")
-let rain = try LocalSearch.find("PLUIE", in: searchFile, scope: .word)
-let heaven = nuh.verse(11).words[1].arabic
-let same = try LocalSearch.find(heaven, in: searchFile, scope: .identical)
-let otherForms = try LocalSearch.find(heaven, in: searchFile, scope: .variants)
-let phrase = try LocalSearch.find("des pluies", in: searchFile, scope: .translation)
-let bare = try LocalSearch.find("السماء", in: searchFile, scope: .word, limit: 500)
-precondition(rain.count == 22 && Set(rain.map { $0.position.key }).count == 18)
-precondition(same.count == 13 && same.contains { $0.position.id == "21:32:2" || $0.position.key == 21032 })
-precondition(!otherForms.isEmpty && otherForms.allSatisfy { $0.arabic != heaven })
-precondition(phrase.contains { $0.position == nuh11 } && bare.contains { $0.position.id == "71:11:2" })
-let quiz = try Continuation.make(nuh11, pair: corpus.echoes["71:11"]!.first!, corpus: corpus)!
-precondition(quiz.at.id == "71:12:1" && quiz.other.id == "11:52:11")
-print("OK — pluie, ciel, arabe sans voyelles, expressions et deux suites de Nuh / Houd.")
-
 let practiceID = UUID().uuidString
 let pref3 = UserDefaults(suiteName: practiceID)!
 defer { pref3.removePersistentDomain(forName: practiceID) }
@@ -1950,27 +1935,94 @@ do {
 do {
     // Traduction en direct : la suite du passage est suivie aussitôt, un mot isolé ailleurs ne déplace rien.
     func at(_ c:Int,_ v:Int,_ w:Int) -> Position { Position(chapter:c,verse:v,index:w - 1) }
+    var shelf: [Int:Reading] = [:]
+    func words(_ p:Position) -> [String] {
+        guard (1...114).contains(p.chapter), (1...corpus.chapters[p.chapter-1].count).contains(p.verse) else { return [] }
+        if shelf[p.chapter] == nil { shelf[p.chapter] = try! corpus.read(p.chapter) }
+        return shelf[p.chapter]!.verse(p.verse).words.map { LocalSearch.fold($0.arabic) }
+    }
+    func hear(_ trail: inout LiveTrail,_ list:[(Position,Position)],certain:Bool,confidence:Double = 0.5) -> Bool {
+        trail.hear(list.map { LiveGuess(word:$0.0,first:$0.1,confidence:confidence) },certain:certain,words:words,
+                   count:{ corpus.chapters[$0-1].count })
+    }
+    func sure(_ trail: inout LiveTrail,_ p:Position) -> Bool { hear(&trail,[(p,p)],certain:true) }
+    func maybe(_ trail: inout LiveTrail,_ list:[(Position,Position)],_ confidence:Double = 0.5) -> Bool {
+        hear(&trail,list,certain:false,confidence:confidence)
+    }
     var trail = LiveTrail()
-    precondition(trail.place == nil && trail.hear(at(1,1,2),at:5_000) && trail.place == at(1,1,2))
-    precondition(trail.hear(at(1,2,1),at:9_000) && trail.hear(at(1,2,3),at:10_000))
-    precondition(!trail.hear(at(36,1,1),at:11_000) && trail.place == at(1,2,3))
-    precondition(trail.hear(at(1,3,1),at:12_000) && !trail.hear(at(36,1,1),at:13_000))
-    precondition(trail.hear(at(36,2,1),at:14_000) && trail.place == at(36,2,1))
-    precondition(!trail.hear(at(2,5,1),at:15_000) && !trail.hear(at(7,9,1),at:15_500) && trail.place == at(36,2,1))
+    precondition(trail.place == nil && !trail.lost && sure(&trail,at(1,1,2)) && trail.place == at(1,1,2))
+    precondition(sure(&trail,at(1,2,1)) && sure(&trail,at(1,2,3)))
+    precondition(!sure(&trail,at(36,1,1)) && trail.place == at(1,2,3))
+    precondition(sure(&trail,at(1,3,1)) && !sure(&trail,at(36,1,1)))
+    precondition(sure(&trail,at(36,2,1)) && trail.place == at(36,2,1))
+    precondition(!sure(&trail,at(2,5,1)) && !sure(&trail,at(7,9,1)) && trail.place == at(36,2,1))
     // Un verset repris depuis le début se confirme au deuxième mot.
-    precondition(trail.hear(at(36,3,2),at:16_000) && !trail.hear(at(36,3,1),at:17_000) && trail.hear(at(36,3,2),at:18_000))
-    // Après huit secondes sans mot, quatre mots de suite sont nécessaires.
-    precondition(trail.hear(at(36,3,3),at:25_900))
-    precondition(!trail.hear(at(36,4,1),at:34_000) && !trail.hear(at(36,4,2),at:34_500) && !trail.hear(at(36,4,3),at:35_000))
-    precondition(trail.place == at(36,3,3) && trail.hear(at(36,4,4),at:35_500) && trail.hear(at(36,5,1),at:36_000))
+    precondition(sure(&trail,at(36,3,3)) && !sure(&trail,at(36,3,1)) && trail.place == at(36,3,3))
+    precondition(sure(&trail,at(36,3,2)) && trail.place == at(36,3,2))
+    // Un passage reconnu depuis le verset affiché est suivi même deux versets plus loin.
+    precondition(hear(&trail,[(at(36,5,1),at(36,3,2))],certain:true) && trail.place == at(36,5,1))
+    precondition(!hear(&trail,[(at(36,8,1),at(36,7,1))],certain:true) && trail.place == at(36,5,1))
+    // Le dernier mot redonné dans un silence ne compte pas comme une récitation, et n’en confirme aucune.
+    precondition(!sure(&trail,at(36,5,1)) && !sure(&trail,at(36,8,2)) && trail.place == at(36,5,1))
     // La basmala ouvre presque toutes les sourates : elle ne ramène pas à la première page.
-    precondition(!trail.hear(at(1,1,1),at:37_000) && !trail.hear(at(1,1,2),at:37_500) && !trail.hear(at(1,1,4),at:38_000))
-    precondition(!trail.hear(at(1,2,1),at:39_000) && trail.hear(at(1,2,2),at:39_500) && trail.hear(at(1,1,1),at:40_000) == false)
-    precondition(trail.place == at(1,2,2) && trail.hear(at(1,1,2),at:40_500))
-    // Le dernier mot redonné dans un silence ne compte pas comme une récitation.
-    precondition(!trail.hear(at(1,1,2),at:47_000) && !trail.hear(at(1,1,2),at:55_000) && trail.place == at(1,1,2))
-    precondition(!trail.hear(at(1,1,3),at:55_500) && !trail.hear(at(1,1,4),at:56_000) && !trail.hear(at(1,2,1),at:56_500))
-    precondition(trail.hear(at(1,2,2),at:57_000))
+    precondition(!sure(&trail,at(1,1,1)) && !sure(&trail,at(1,1,2)) && !sure(&trail,at(1,1,4)) && trail.place == at(36,5,1))
+    // Une écoute neuve n’a aucun souvenir : son premier mot certain est suivi, la basmala aussi.
+    trail.restart()
+    precondition(trail.place == at(36,5,1) && sure(&trail,at(1,1,2)) && trail.place == at(1,1,2))
+    trail.restart()
+    precondition(sure(&trail,at(67,1,3)) && !sure(&trail,at(18,1,1)) && trail.place == at(67,1,3))
+    // Une sourate finie, la suivante commence. Après la Fatiha, n’importe quel passage peut venir.
+    trail.restart()
+    precondition(sure(&trail,at(112,4,5)) && sure(&trail,at(113,1,1)) && trail.place == at(113,1,1))
+    trail.restart()
+    precondition(sure(&trail,at(112,2,1)) && !sure(&trail,at(113,1,1)) && trail.place == at(112,2,1))
+    trail.restart()
+    precondition(sure(&trail,at(1,7,9)) && !sure(&trail,at(2,1,1)) && trail.place == at(1,7,9))
+    precondition(!sure(&trail,at(113,1,1)) && trail.place == at(1,7,9))
+
+    // Avant d’être certain, le moteur propose plusieurs passages. Rien de reconnu : l’ancien verset n’est plus le bon.
+    trail.restart()
+    let unknown = (1...64).map { (at(2,$0,2),at(2,$0,1)) }
+    precondition(!trail.lost && !maybe(&trail,unknown) && trail.lost && trail.place == at(1,7,9))
+    trail.restart()
+    precondition(!trail.lost)
+    var blank = LiveTrail()
+    precondition(!maybe(&blank,unknown) && blank.lost && blank.place == nil && !maybe(&blank,[]) && blank.lost)
+    // La suite du verset affiché est prise parmi les propositions, même si elle n’est pas la première.
+    precondition(sure(&trail,at(36,1,1)) && maybe(&trail,[(at(68,1,1),at(68,1,1)),(at(36,2,2),at(36,2,1)),(at(36,3,1),at(36,2,1))]))
+    precondition(trail.place == at(36,2,2) && !trail.lost)
+    // Un seul mot, un milieu de verset ou une proposition trop faible ne suffisent pas.
+    precondition(!maybe(&trail,[(at(36,3,1),at(36,3,1)),(at(9,3,1),at(9,3,1))]) && trail.lost)
+    precondition(!maybe(&trail,[(at(36,3,8),at(36,3,7)),(at(9,3,1),at(9,3,1))]))
+    precondition(!maybe(&trail,[(at(9,3,1),at(9,3,1)),(at(36,3,2),at(36,3,1))],0.01) && trail.place == at(36,2,2))
+    // Le verset affiché est encore proposé : il reste le bon.
+    precondition(!maybe(&trail,[(at(9,3,1),at(9,3,1)),(at(36,2,2),at(36,2,1))]) && !trail.lost)
+    precondition(!maybe(&trail,[(at(9,3,1),at(9,3,1))]) && trail.lost)
+    precondition(!maybe(&trail,[(at(9,3,1),at(9,3,1)),(at(36,2,2),at(36,2,2))]) && !trail.lost && trail.place == at(36,2,2))
+    // Trop de propositions : même la suite du verset n’y prouve rien.
+    precondition(!maybe(&trail,unknown + [(at(36,3,2),at(36,3,1))]) && trail.lost && trail.place == at(36,2,2))
+    // Les mêmes mots ailleurs dans le Coran : « al-hamdu lillah » après la basmala est le verset 2 de la Fatiha.
+    trail.restart()
+    precondition(sure(&trail,at(1,1,4)) && maybe(&trail,[(at(10,10,12),at(10,10,11)),(at(39,75,15),at(39,75,14)),(at(40,65,12),at(40,65,11))]))
+    precondition(trail.place == at(1,2,2) && !trail.lost)
+    precondition(maybe(&trail,[(at(10,10,14),at(10,10,11)),(at(39,75,17),at(39,75,14)),(at(40,65,14),at(40,65,11))]) && trail.place == at(1,2,4))
+    precondition(!maybe(&trail,[(at(10,10,14),at(10,10,11)),(at(39,75,17),at(39,75,14))]) && !trail.lost && trail.place == at(1,2,4))
+    // La basmala d’une écoute neuve, parmi les rares versets qui la contiennent.
+    let opening = [(at(27,30,5),at(27,30,5)),(at(1,1,1),at(1,1,1)),(at(11,41,4),at(11,41,4))]
+    precondition(!maybe(&trail,opening))
+    precondition(sure(&trail,at(36,1,1)) == false && sure(&trail,at(36,2,1)) && !maybe(&trail,opening) && trail.place == at(36,2,1))
+    trail.restart()
+    precondition(maybe(&trail,opening) && trail.place == at(1,1,1))
+    // Un refrain montre sa première place dans la sourate, jamais quand une autre sourate dit la même chose.
+    let blessings = [13,16,18,21,23,25].map { (at(55,$0,4),at(55,$0,1)) }
+    trail.restart()
+    precondition(sure(&trail,at(1,7,9)) && !maybe(&trail,blessings + [(at(53,55,4),at(53,55,1))]) && trail.lost)
+    precondition(!maybe(&trail,[(at(55,13,4),at(55,13,1)),(at(55,16,3),at(55,16,1))]) && !maybe(&trail,[blessings[0]]))
+    precondition(!maybe(&trail,[(at(55,13,2),at(55,13,1)),(at(55,16,2),at(55,16,1))]) && trail.place == at(1,7,9))
+    precondition(maybe(&trail,blessings.reversed()) && trail.place == at(55,13,4))
+    // Un mot certain ailleurs attend sa confirmation : une proposition ne la remplace pas.
+    precondition(!sure(&trail,at(71,1,1)) && !maybe(&trail,[(at(67,3,4),at(67,3,2)),(at(67,9,4),at(67,9,2))]) && trail.place == at(55,13,4))
+    precondition(sure(&trail,at(71,1,2)) && trail.place == at(71,1,2))
     var clock = RecitationClock()
     clock.heard(at:100)
     precondition(!clock.expired(at:107.9,after:8) && clock.expired(at:108,after:8) && !clock.expired(at:129.9) && clock.expired(at:130))
@@ -1998,7 +2050,7 @@ do {
             pieces += parts.count
         }
     }
-    print("OK — traduction en direct, suite, sauts, silences, basmala et \(pieces) morceaux de français")
+    print("OK — traduction en direct, suite, sauts, propositions, écoute neuve, basmala, refrains et \(pieces) morceaux de français")
 }
 
 do {
@@ -2139,12 +2191,16 @@ do {
     precondition((0..<3).map { _ in holding.read(hand,warm).word } == [nil,nil,layout[387][64].position])
     // Un doigt peint sur une photo : des taches unies et arrondies, sans lettres, plus ou moins rouges.
     typealias Blob = (x:Double,y:Double,wide:Double,tall:Double,rise:UInt8)
-    func painted(_ paper:GrayImage,_ blobs:Blob...) -> (light:GrayImage,tint:Tint) {
+    func painted(_ paper:GrayImage,_ blobs:Blob...,shade:UInt8 = 150,shadow:Blob? = nil) -> (light:GrayImage,tint:Tint) {
+        painted(paper,blobs,shade:shade,shadow:shadow)
+    }
+    func painted(_ paper:GrayImage,_ blobs:[Blob],shade:UInt8 = 150,shadow:Blob? = nil) -> (light:GrayImage,tint:Tint) {
         var light = paper, tones = [UInt8](repeating:128,count:960 * 1080)
-        for b in blobs {
+        let layers = (shadow.map { [($0,UInt8(90))] } ?? []) + blobs.map { ($0,shade) }
+        for (b,shade) in layers {
             for i in light.pixels.indices {
                 let across = (Double(i % 540) - b.x) / b.wide, along = (Double(i / 540) - b.y) / b.tall
-                if across * across + along * along < 1 { light.pixels[i] = 150; tones[i / 540 * 1080 + i % 540 * 2 + 1] = 128 + b.rise }
+                if across * across + along * along < 1 { light.pixels[i] = shade; tones[i / 540 * 1080 + i % 540 * 2 + 1] = 128 + b.rise }
             }
         }
         return (light,Tint(light:light,color:tones,stride:1080))
@@ -2170,7 +2226,7 @@ do {
     precondition(turner.read(right,gray).word == word && turner.read(blank,gray).looks.isEmpty)
     precondition((0..<4).compactMap { _ in turner.read(entering.light,entering.tint).word }.count == 1)
     // Un doigt très pâle posé dans la marge ne cache aucune lettre : il n’est reconnu qu’après avoir été vu sur le texte.
-    let pale = painted(right,(300,760,36,200,7)), margin = painted(right,(300,832,36,90,7))
+    let pale = painted(right,(300,760,36,200,6),shade:190), margin = painted(right,(300,832,36,90,6),shade:190)
     var shy = PaperReader(index) { prints[$0] }
     precondition((0..<4).allSatisfy { _ in shy.read(margin.light,margin.tint).word == nil })
     precondition((0..<3).compactMap { _ in shy.read(pale.light,pale.tint).word }.count == 1)
@@ -2183,6 +2239,48 @@ do {
         var fresh = PaperReader(index) { prints[$0] }
         precondition((0..<4).compactMap { _ in fresh.read(shot.light,shot.tint).word } == words)
     }
+    // Un peu moins pâle, il se reconnaît aussitôt à sa largeur. Une tache plus large de la même couleur n’est pas un doigt.
+    for (wide,words) in [(36.0,low),(80,[]),(170,[])] {
+        let shot = painted(right,(300,832,wide,90,8),shade:190)
+        var fresh = PaperReader(index) { prints[$0] }
+        precondition((0..<4).compactMap { _ in fresh.read(shot.light,shot.tint).word } == words,"largeur \(wide)")
+    }
+    // Sur le côté de la page, la même tache pâle, sans aucune lettre disparue, n’est pas un doigt non plus.
+    let beside = painted(right,(505,420,40,20,8),shade:190)
+    precondition(Finger(PaperShot(beside.light),beside.tint,on:one.looks[0]) == nil)
+    // L’ombre du doigt rougit un peu le papier : elle ne déplace pas son bout.
+    let bare = painted(right,(300,700,34,160,14),shade:190), shaded = painted(right,(300,700,34,160,14),shade:190,shadow:(270,690,60,190,5))
+    let bareTip = Finger(PaperShot(bare.light),bare.tint,on:one.looks[0])!.tip, shadedTip = Finger(PaperShot(shaded.light),shaded.tint,on:one.looks[0])!.tip
+    precondition((bareTip - shadedTip).square < 100,"ombre \(bareTip) \(shadedTip)")
+    // Un doigt court, sous la dernière ligne, penche comme un long : son bout est du côté où il va.
+    for side in [-1.0,1] {
+        let leans = [690.0,780].map { y -> Double in
+            let slanted = painted(right,(0..<20).map { step in (300 - side * Double(step) * 14,y + Double(step) * 14,34,34,27) as Blob })
+            return Finger(PaperShot(slanted.light),slanted.tint,on:one.looks[0])!.tip.x - one.looks[0].sight.onPage(Spot(300,y)).x
+        }
+        precondition(leans[0] * side > 4 && abs(leans[1] - leans[0]) < 4,"penché \(side) \(leans)")
+    }
+    // Un pouce posé à plat au bord de la page la tient : il ne montre rien avant d’avancer ou de glisser. Un doigt posé ensuite, lui, montre un mot.
+    let holder = painted(right,(500,420,70,34,27)), helped = painted(right,(500,420,70,34,27),(250,700,34,200,27))
+    for moved in [painted(right,(460,420,110,34,27)),painted(right,(500,550,70,34,27))] {
+        var held = PaperReader(index) { prints[$0] }
+        precondition((0..<5).allSatisfy { _ in held.read(holder.light,holder.tint).word == nil })
+        precondition((0..<4).compactMap { _ in held.read(helped.light,helped.tint).word }.count == 1)
+        precondition((0..<5).allSatisfy { _ in held.read(holder.light,holder.tint).word == nil })
+        precondition((0..<4).compactMap { _ in held.read(moved.light,moved.tint).word }.count == 1)
+    }
+    // Retiré puis reposé ailleurs, il la tient toujours. Un doigt posé à plat juste après un autre, lui, montre un mot.
+    let moved = painted(right,(500,550,70,34,27))
+    var laid = PaperReader(index) { prints[$0] }
+    precondition((0..<4).allSatisfy { _ in laid.read(holder.light,holder.tint).word == nil } && (0..<4).allSatisfy { _ in laid.read(right,gray).word == nil })
+    precondition((0..<5).allSatisfy { _ in laid.read(moved.light,moved.tint).word == nil } && (0..<4).allSatisfy { _ in laid.read(right,gray).word == nil })
+    precondition((0..<4).compactMap { _ in laid.read(helped.light,helped.tint).word }.count == 1 && laid.read(right,gray).word == nil)
+    precondition((0..<4).compactMap { _ in laid.read(moved.light,moved.tint).word }.count == 1)
+    precondition((0..<4).allSatisfy { _ in laid.read(right,gray).word == nil } && (0..<5).allSatisfy { _ in laid.read(holder.light,holder.tint).word == nil })
+    // Un doigt à plat qui avance loin sur la page montre un mot dès le début.
+    let deep = painted(right,(460,420,110,34,27))
+    var flat = PaperReader(index) { prints[$0] }
+    precondition((0..<4).compactMap { _ in flat.read(deep.light,deep.tint).word }.count == 1)
     // Un doigt qui tremble entre deux mots garde celui qu’il vient de montrer.
     let steady = one.looks[0], row = (0..<40).map { step -> (shot:(light:GrayImage,tint:Tint),finger:Finger) in
         let shot = painted(right,(250 + Double(step),700,30,160,27))
@@ -2256,4 +2354,538 @@ do {
     let grid: [UInt8] = [10,20,30,40,99, 30,40,50,60,99, 0,0,255,255,99, 0,1,255,255,99]
     precondition(GrayImage(halving:grid,width:4,height:4,stride:5).pixels == [25,45,0,255])
     print("OK — Moushaf papier, \(index.count) empreintes, page, mot, livre ouvert, doigt, ombre et cadrage")
+}
+
+do {
+    // La recherche : ce qui est tapé n’est presque jamais écrit exactement comme dans l’app.
+    let index = SearchIndex(file: URL(fileURLWithPath: "Lafzya/Corpus/recherche.sqlite"))
+    final class Box: @unchecked Sendable { var result: Result<SearchAnswer, Error>? }
+    func search(_ query: String, _ limit: Int = 500) -> SearchAnswer {
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            do { box.result = .success(try await index.search(query, limit: limit)) } catch { box.result = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        return try! box.result!.get()
+    }
+    func verses(_ query: String) -> [Int] { search(query).verses.hits.map { $0.position.key } }
+    func words(_ query: String) -> [String] { search(query).words.hits.map { $0.position.id } }
+    func bold(_ query: String, _ key: Int) -> [String] {
+        let answer = search(query), text = answer.verses.hits.first { $0.position.key == key }!.meaning
+        return Spelling.marks(answer.found, in: text).map { String(text[$0]) }
+    }
+
+    // Le français : singulier et pluriel, expression exacte d’abord, mots dans le désordre, mot en cours de frappe.
+    let rain = search("PLUIE")
+    precondition(rain.words.count == 22 && rain.verses.count == 21 && rain.note == nil && !rain.spoken)
+    precondition(rain.verses.hits.contains { $0.position.key == 71011 } && rain.words.hits.contains { $0.position.id == "71:11:3" || $0.position.key == 71011 })
+    precondition(bold("pluie", 71011) == ["pluies"] && bold("PLUIES", 2022).contains("pluie"))
+    precondition(verses("des pluies").prefix(2) == [11052, 71011] && verses("des pluies").count == 21)
+    precondition(verses("cheval") == verses("chevaux") && verses("cheval").contains(16008) && search("cheval").note == nil)
+    precondition(verses("pharaons") == verses("pharaon") && search("pharaons").note == nil && verses("ciel").contains(21104) && verses("cieux").contains(2022))
+    precondition(verses("patience prière") == [31017] && verses("prière patience") == [31017])
+    let day = search("le jour dernier").verses.hits.map { " \(LocalSearch.fold($0.meaning)) ".contains(" le jour dernier ") }
+    precondition(day.first == true && day.last == false && day == day.filter { $0 } + day.filter { !$0 })
+    precondition(verses("ne tuez pas vos enfants").first == 6151 && bold("ne tuez pas vos enfants", 17031) == ["tuez", "enfants"])
+    let typing = search("miséric")
+    precondition(typing.note == nil && typing.found.contains("misericorde") && typing.verses.count >= verses("miséricorde").count)
+    let page = search("Allah", 14)
+    precondition(page.verses.hits.count == 14 && page.words.hits.count == 14 && page.verses.count > 1500 && page.words.count > 2500)
+
+    // Une faute de frappe est corrigée et annoncée ; un mot inconnu ne donne rien.
+    let bee = search("abeile")
+    precondition(bee.verses.hits.first?.position.key == 16068 && bee.note?.contains("« abeilles\u{A0}»") == true && search("abeille").note == nil)
+    precondition(search("mizericorde").note?.contains("« miséricorde\u{A0}»") == true && search("égipte").note?.contains("Égypte") == true)
+    precondition(verses("mizerricorde") == verses("mizericorde") && verses("abbeile").isEmpty)
+    for query in ["zzzzqq", "genoux", "a", "", "  ", "?"] {
+        let none = search(query)
+        precondition(none.words.count == 0 && none.verses.count == 0 && none.note == nil, query)
+    }
+    let near = search("voyage nocturne mosquée")
+    precondition(near.verses.hits.map(\.position.key) == [17001] && near.note?.hasPrefix("Aucun verset") == true)
+    precondition(verses("noé arche déluge") == [29014, 11042, 17003] && search("adorateurs zzzzqq feu").verses.count == 0)
+    precondition(search("adorateurs du feu").verses.count == 0)
+
+    // L’arabe tel qu’on le tape aujourd’hui, avec ou sans ce qui est collé devant le mot.
+    precondition(words("السماء").contains("71:11:2") && words("سماء").contains("71:11:2") && words("سماء").first == "41:12:9")
+    precondition(words("الصلاة").count == 67 && Set(words("صلاة")) == Set(words("الصلاة")) && words("ٱلصَّلَوٰةَ") == words("الصلاة"))
+    precondition(words("العالمين").first == "1:2:4" && words("الليل").count == 74 && words("إبراهيم").first == "2:124:3")
+    precondition(words("داوود") == words("داود") && words("داود").count == 15 && words("يسألونك").contains("2:189:1"))
+    precondition(words("الرحمان") == words("الرحمن") && words("ص") == ["38:1:1"] && words("النبيين").contains("2:61:52"))
+    precondition(verses("بسم الله الرحمن الرحيم") == [1001, 27030] && search("بسم الله").words.count == 0)
+    precondition(verses("من يتوكل على الله") == [8049, 65003] && verses("ربنا آتنا").contains(2201) && verses("حمن الرحيم").isEmpty)
+    let land = verses("في الأرض")
+    precondition(land.count == Set(land).count && land == land.sorted() && land.contains(5032) && land.count == 174)
+    let ask = search("يسألون").words.hits.map { Spelling.bones($0.arabic) }
+    precondition(ask.count == 5 && ask.allSatisfy { $0.suffix(5) == Spelling.bones("يسألون")[...] } && words("المتوكل").count == 4)
+
+    // L’arabe en lettres latines, seulement quand le mot n’existe pas en français.
+    let sabr = search("sabr")
+    precondition(sabr.spoken && sabr.words.count == 14 && sabr.words.hits.contains { $0.position.id == "2:45:2" } && sabr.verses.count == 0)
+    precondition(search("salat").spoken && search("salat").verses.count == 76 && words("salat").contains("2:3:5") && words("salah").contains("2:3:5"))
+    precondition(words("rahmah") == words("rahma") && words("sourah") == words("sura") && words("jannah").count == 66 && words("jannat").count == 135)
+    precondition(!search("patience").spoken && !search("coran").spoken && !search("peine").spoken && search("dhikr").verses.count == 1)
+    precondition(words("chaytane") == words("shaytan") && words("shaytan").count == 70 && words("al hamd") == words("hamd") && words("alhamd") == words("hamd"))
+    precondition(!words("qalb").contains { $0.hasPrefix("7:176:") } && words("kalb").contains { $0.hasPrefix("7:176:") } && words("qalb").contains { $0.hasPrefix("50:37:") })
+    precondition(words("ihdina").first == "1:6:1" && words("rahma").contains { $0.hasPrefix("3:107:") } && words("dhikr") == words("zikr"))
+    precondition(words("annas").contains("114:1:4") && words("achchams").contains("81:1:2") && words("alhaqq").contains { $0.hasPrefix("2:71:") })
+    precondition(words("kitab").count == 238 && words("mouminine").count == 130 && !words("taqwa").isEmpty && !words("akhira").isEmpty)
+
+    // Une place donnée directement, de toutes les façons courantes.
+    let cave = Position(chapter: 18, verse: 1, index: 0)
+    func places(_ query: String) -> [String] { corpus.landings(query, at: cave).list.map { "\($0.position.chapter):\($0.position.verse)" } }
+    for query in ["71:15", " 71: 15", "71 15", "71.15", "71/15", "71-15", "٧١:١٥", "s71v15", "sourate 71 verset 15", "Sourate Noé verset 15", "Noé 15",
+                  "nouh 15", "71:15-20", "71:15 à 20"] { precondition(places(query) == ["71:15"], query) }
+    for query in ["al baqara 255", "bakara:255", "la vache 255", "trône", "ayat al kursi", "ayatoul koursi", "Verset du Trône"] {
+        precondition(places(query) == ["2:255"], query)
+    }
+    precondition(places("verset 15") == ["18:15"] && places("verset de la lumière") == ["24:35"] && places("lumière").isEmpty)
+    precondition(places("p. 570") == places("page 570") && places("page 570").count == 1 && places("15").count == 2 && places("120").count == 1)
+    precondition(places("juz amma") == ["78:1"] && places("juz' 3") == ["2:253"] && places("hizb 5") == ["2:253"] && places("hizb 60").count == 1)
+    for query in ["71:", "71:11:1", "1:0", "pluie", "sourate 71", "0", "ouverture 3", "京京京京京京", "兆億 京京京京"] { precondition(places(query).isEmpty, query) }
+    for (query, hint) in ["71:29": "Nuh a 28 versets.", "115:1": "Le Coran a 114 sourates.", "700": "Le Moushaf a 604 pages.", "hizb 61": "Le Coran a 60 hizb."] {
+        precondition(corpus.landings(query, at: cave).hint == hint && places(query).isEmpty, query)
+    }
+
+    // Les noms des sourates, malgré l’article, l’orthographe ou une faute.
+    func chapters(_ query: String) -> [Int] { corpus.chapterList(descending: false, query: query).map(\.id) }
+    for (query, id) in ["yassine": 36, "ya sin": 36, "Bakara": 2, "noe": 71, "sourate 71": 71, "الفاتحه": 1, "بقرة": 2, "moulk": 67, "ar-rahman": 55, "maryam": 19,
+                        "mariam": 19, "abeille": 16, "youssef": 12, "vachee": 2] { precondition(chapters(query) == [id], query) }
+    precondition(chapters("fatia").contains(1) && chapters("sourate").count == 114 && chapters("zzzzqq").isEmpty)
+    for (query, id) in ["yassine": 36, "yasin": 36, "moulk": 67, "Bakara": 2, "nour": 24, "الفاتحه": 1, "sourate noé": 71] {
+        precondition(corpus.chapters.filter { $0.matches(query) }.map(\.id) == [id], query)
+    }
+    precondition(corpus.closeChapters("nas").isEmpty && corpus.chapters.filter { $0.matches("fatia") }.isEmpty)
+    print("OK — recherche en français, en arabe et en lettres latines, fautes de frappe, références et noms de sourates.")
+}
+
+do {
+    // Les exercices de vocabulaire : une bonne réponse, trois mauvaises que rien ne permet de défendre.
+    struct Draw: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+    }
+    let name = "Lafzya-Exercices-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    let dir = URL(fileURLWithPath: "Lafzya/Corpus", isDirectory: true)
+    let w = Learning(defaults: defaults, directory: dir), roots = Roots(directory: dir)!
+    var draw = Draw(state: 11)
+    func make(_ p: Position, _ turn: Int, _ base: Roots? = roots) -> WordExercise {
+        WordExercise.make(p, turn: turn, corpus: corpus, learning: w, roots: base, using: &draw)
+    }
+    func word(_ p: Position) -> Word { try! corpus.read(p.chapter).verse(p.verse).words[p.index] }
+
+    let clothing = Position(chapter: 78, verse: 10, index: 2)
+    precondition((0...6).map { make(clothing, $0).kind } == [.card, .meaning, .gap, .card, .meaning, .gap, .card])
+    precondition(make(clothing, 1, nil).kind == .card && make(clothing, 0).choices.isEmpty)
+    // Sans sens propre, un mot garde sa carte : « dans », « il était », « quand ». Un mot-outil aussi : « sauf ».
+    for id in [Position(chapter: 2, verse: 10, index: 0), Position(chapter: 28, verse: 81, index: 14), Position(chapter: 9, verse: 92, index: 3),
+               Position(chapter: 2, verse: 9, index: 6)] {
+        precondition(make(id, 1).kind == .card && make(id, 2).kind == .card, id.id)
+    }
+    precondition(WordExercise.window(20, around: 10) == 5..<16 && WordExercise.window(3, around: 0) == 0..<3)
+    // « Le plus honorable » et « l’honneur » se suivent dans le même verset et viennent d’une même racine : jamais ensemble.
+    let honour = roots.entry(at: Position(chapter: 63, verse: 8, index: 10))!
+    var offered = Set<Position>()
+    for _ in 0..<60 {
+        let choices = make(Position(chapter: 63, verse: 8, index: 6), 1).choices
+        offered.formUnion(choices.map(\.position))
+        precondition(choices.count == 4 && choices.filter { roots.entry(at: $0.position)?.root == honour.root }.count == 1)
+    }
+    precondition(offered.count > 12)
+    precondition(WordExercise.senses("Et (les) croyants, (étant) avec eux") == ["croy"] && WordExercise.senses("il était").isEmpty)
+
+    let all = corpus.mushaf.pages.flatMap { $0.map(\.position) }.filter { $0.verse > 0 && !w.isFunctionWord($0) }
+    var places = [Int](repeating: 0, count: 4), alike = 0, linked = 0, made = 0
+    for n in 0..<240 {
+        let p = n < 60 ? all[all.count - 1 - n * 3] : all.randomElement(using: &draw)!
+        let turn = 1 + n % 2, exercise = make(p, turn)
+        guard exercise.kind != .card else { continue }
+        made += 1
+        let entry = roots.entry(at: p)!, known = roots.meanings(of: entry.lemma).map(WordExercise.senses).reduce(Set()) { $0.union($1) }
+        precondition(exercise.kind.rawValue == turn && exercise.position == p && exercise.choices.count == 4)
+        precondition(Set(exercise.choices.map(\.french)).count == 4 && Set(exercise.choices.map(\.arabic)).count == 4)
+        places[exercise.choices.firstIndex { $0.position == p }!] += 1
+        let words = try corpus.read(p.chapter).verse(p.verse).words
+        let around = WordExercise.window(words.count, around: p.index).map { Roots.Form(words[$0].arabic).text }
+        precondition(Set(exercise.choices.map { roots.entry(at: $0.position)!.lemma.id }).count == 4, p.id)
+        var seen = Set<Substring>()
+        for choice in exercise.choices where choice.position != p {
+            let other = roots.entry(at: choice.position)!, senses = WordExercise.senses(choice.french)
+            precondition(w.category(choice.position) == w.category(p) && other.lemma.id != entry.lemma.id, p.id)
+            precondition(other.root == nil || other.root != entry.root, p.id)
+            precondition(choice.french == word(choice.position).heading && abs(choice.position.chapter - p.chapter) <= 5)
+            precondition(!senses.isEmpty && senses.isDisjoint(with: known) && senses.isDisjoint(with: seen), p.id)
+            precondition(roots.meanings(of: other.lemma).allSatisfy { WordExercise.senses($0).isDisjoint(with: known) }, p.id)
+            precondition(exercise.kind == .meaning || !around.contains(choice.arabic), p.id)
+            seen.formUnion(senses)
+            if word(p).french.hasPrefix("et ") {
+                linked += 1
+                if choice.french.lowercased().hasPrefix("et ") { alike += 1 }
+            }
+        }
+    }
+    precondition(made > 200 && places.allSatisfy { $0 > made / 8 } && linked > 20 && alike * 2 > linked, "\(made) \(places) \(alike)/\(linked)")
+
+    // L’exercice dépend du nombre de réponses déjà données. En série libre, il change d’une carte à l’autre.
+    precondition(w.varied && w.answers(clothing) == 0)
+    w.grade(clothing, .again)
+    w.grade(clothing, .good)
+    precondition(w.answers(clothing) == 2)
+    w.undo()
+    precondition(w.answers(clothing) == 1)
+    w.varied = false
+    precondition(!Learning(defaults: defaults, directory: dir).varied)
+    var free = WordRound([all[0], all[1], all[3]], free: true)
+    var turns = [free.turn]
+    for grade in [Grade.good, .again, .good] { free.answer(grade, learning: w); turns.append(free.turn) }
+    precondition(turns == [1, 2, 3, 3] && free.retrying && free.current == all[1])
+    free.answer(.good, learning: w)
+    precondition(free.turn == 0)
+    print("OK — exercices : sens parmi quatre, mot manquant, réponses sans ambiguïté et alternance.")
+}
+
+do {
+    // Le rappel : un par jour, une semaine d’avance, et seulement ce qu’il reste à faire.
+    let name = "Lafzya-Rappel-\(UUID().uuidString)"
+    let db = UserDefaults(suiteName: name)!
+    defer { db.removePersistentDomain(forName: name) }
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: Date())
+    func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        cal.date(bySettingHour: hour, minute: minute, second: 0, of: cal.date(byAdding: .day, value: day, to: today)!)!
+    }
+    precondition(Reminder.usual([]) == 1200 && Reminder.usual([at(0, 6), at(-1, 6)]) == 1200)
+    precondition(Reminder.usual([at(-1, 19, 20), at(-2, 19, 40), at(-3, 8)]) == 19 * 60 + 15)
+    // Minuit n’est pas une frontière : la moyenne simple donnerait midi.
+    precondition(Reminder.usual([at(-1, 23, 50), at(-2, 0, 10), at(-3, 0, 5)]) == 0)
+    precondition(Reminder.usual([at(-1, 23, 58), at(-2, 23, 55), at(-3, 23, 59)]) == 0)
+    // Les anciennes habitudes s’effacent après trente séances.
+    precondition(Reminder.usual((40..<90).map { at(-$0, 7) } + (1...30).map { at(-$0, 21) }) == 21 * 60)
+
+    // Sans programme ni mot : la page en cours, sept fois au plus.
+    let r = try Reader(corpus: corpus, defaults: db)
+    r.open(67, at: Position(chapter: 67, verse: 12, index: 0))
+    let morning = at(0, 10)
+    var plan = r.reminders(at: 1200, now: morning)
+    precondition(plan.map(\.date) == (0..<7).map { at($0, 20) } && plan.allSatisfy { $0.goal == .reading && $0.title == "Votre lecture" })
+    precondition(plan[0].text == "Vous en étiez à \(corpus.chapters[66].name), verset 12.", plan[0].text)
+    precondition(r.reminders(at: 1200, now: at(0, 20)).map(\.date) == (1..<7).map { at($0, 20) })
+    precondition(r.reminders(at: 5, now: at(0, 0)).first?.date == at(0, 0, 5))
+    let names = plan.map { Reminder.name($0.date) }
+    precondition(Set(names).count == 7 && Set(names).isSubset(of: Reminder.names(from: morning)))
+    // La page ouverte par une autre voix n’est pas la sienne.
+    r.beginVisit()
+    r.open(2, at: Position(chapter: 2, verse: 255, index: 0))
+    precondition(r.reminders(at: 1200, now: morning)[0].text == plan[0].text)
+    r.returnHome()
+    r.learning.markDay(morning)
+    precondition(r.reminders(at: 1200, now: morning).map(\.date) == (1..<7).map { at($0, 20) })
+
+    // Un mot compte dès que son échéance passe, même si rien n’est ouvert entre-temps.
+    let words = [Position(chapter: 78, verse: 10, index: 2), Position(chapter: 78, verse: 11, index: 1)]
+    var texts = Set<String>()
+    for (word, grade) in zip(words, [Grade.good, .hard]) {
+        r.learning.grade(word, grade, now: morning)
+        let dates = words.compactMap { r.learning.nextDate($0) }
+        for item in r.reminders(at: 1200, now: morning) {
+            let count = dates.filter { $0 <= item.date }.count
+            precondition(item.goal == (count == 0 ? .reading : .words), "\(item)")
+            if count > 0 { precondition(item.text == (count == 1 ? "1 mot à revoir." : "2 mots à revoir.") && item.title == "Vos mots du jour") }
+            texts.insert(item.text)
+        }
+    }
+    precondition(texts.count == 3, "\(texts)")
+
+    // Avec un programme : la séance que l’app proposerait en l’ouvrant ce jour-là, sans rien enregistrer.
+    var course = Curriculum()
+    course.scope = .chapters; course.chapters = [87]; course.reversed = false; course.unit = .verses; course.amount = 3
+    course.weekdays = Set(1...7).subtracting([cal.component(.weekday, from: at(2, 0))])
+    course.period = .weeks
+    let known = Set((1...20).map { Study.key(78, $0) } + (1...11).map { Study.key(93, $0) } + [87001])
+    r.study.replaceKnown(known)
+    r.course.configure(course, corpus: corpus, known: known, weak: [], now: morning)
+    let stored = db.data(forKey: "course.v1"), ala = corpus.chapters[86].name, naba = corpus.chapters[77].name
+    plan = r.reminders(at: 1200, now: morning)
+    precondition(db.data(forKey: "course.v1") == stored)
+    precondition(plan[0].goal == .session && plan[0].text.hasPrefix("Apprendre \(ala) 2–4") && plan[0].title == "Votre séance du jour", plan[0].text)
+    for day in 0..<7 {
+        let copy = try Reader(corpus: corpus, defaults: db)
+        copy.course.refresh(known: known, weak: [], now: at(day, 20))
+        let real = copy.course.today!, item = plan.first { cal.isDate($0.date, inSameDayAs: real.date) }
+        db.set(stored, forKey: "course.v1")
+        precondition(r.course.expected(on: at(day, 20), known: known, weak: []) == real)
+        let due = r.learning.due(by: at(day, 20)).count
+        if day == 2 {
+            precondition(real.total == 0 && (due > 0 ? item?.goal == .words : item == nil))
+            continue
+        }
+        precondition(item?.goal == .session && item!.text.contains("réviser") == !real.revision.isEmpty)
+        precondition(item!.text.contains("revoir") == (due > 0) && item!.text.hasSuffix(".") && !item!.text.contains("  "))
+    }
+    // Trois tâches se lisent d’une traite.
+    let revised = r.course.today!.revision
+    precondition(CourseDay.passages(revised) == [78001...(78000 + revised.count)] && revised.count > 1)
+    precondition(plan[0].text == "Apprendre \(ala) 2–4 et réviser \(naba) 1–\(revised.count).", plan[0].text)
+    // Le dernier jour du cycle, une semaine sans réviser laisse tout à revoir.
+    precondition(plan.last!.text == "Apprendre \(ala) 2–4, réviser \(known.count) versets et revoir 2 mots.", plan.last!.text)
+    // Un seul passage est nommé, plusieurs sont comptés. Sans mot à revoir, un jour de repos n’envoie rien.
+    let other = "Lafzya-Rappel-\(UUID().uuidString)", calm = UserDefaults(suiteName: other)!
+    defer { calm.removePersistentDomain(forName: other) }
+    let s = try Reader(corpus: corpus, defaults: calm)
+    let short = Set([78040, 87001, 93001, 93002])
+    s.study.replaceKnown(short)
+    course.interval = 1; course.period = .days
+    s.course.configure(course, corpus: corpus, known: short, weak: [], now: morning)
+    plan = s.reminders(at: 1200, now: morning)
+    precondition(plan.map(\.date) == [0, 1, 3, 4, 5, 6].map { at($0, 20) }, "\(plan)")
+    precondition(plan.allSatisfy { $0.text == "Apprendre \(ala) 2–4 et réviser 4 versets." }, plan[0].text)
+    // La séance avancée se réduit, puis disparaît une fois terminée. Un jour de repos ne rappelle pas la lecture.
+    let lesson = r.course.today!.lesson
+    r.course.credit(lesson[0])
+    precondition(r.reminders(at: 1200, now: morning)[0].text.hasPrefix("Apprendre \(ala) 3–4"))
+    r.course.credit(lesson[1])
+    precondition(r.reminders(at: 1200, now: morning)[0].text.hasPrefix("Apprendre \(ala) 4 ") || revised.isEmpty)
+    for key in r.course.today!.lesson + r.course.today!.revision { r.course.credit(key) }
+    precondition(r.reminders(at: 1200, now: morning).allSatisfy { !cal.isDate($0.date, inSameDayAs: morning) })
+    print("OK — rappel : une semaine au plus, heure habituelle, séance, mots, jours de repos et séance terminée.")
+}
+
+do {
+    // La sauvegarde : tout revient à l’identique, et un fichier douteux ne change rien.
+    let ids = ["A", "B", "C"].map { "Lafzya-Copie-\($0)-\(UUID().uuidString)" }
+    let dbs = ids.map { UserDefaults(suiteName: $0)! }
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("lafzya-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    defer {
+        for (db, id) in zip(dbs, ids) { db.removePersistentDomain(forName: id) }
+        try? FileManager.default.removeItem(at: temp)
+    }
+    let (a, b, c) = (dbs[0], dbs[1], dbs[2])
+    func fill(_ db: UserDefaults, _ chapter: Int, night: Bool) throws -> Reader {
+        let r = try Reader(corpus: corpus, defaults: db)
+        r.open(chapter, at: Position(chapter: chapter, verse: 2, index: 0))
+        r.toggleBookmark(); r.toggleSaved()
+        r.night = night; r.tajwid = !night; r.size = night ? 41.5 : 27; r.setEdition(night ? .madani1405 : .madani1421)
+        r.translateWhileReciting = !night
+        r.study.setKnown(corpus.chapters[chapter - 1], true)
+        r.study.checks = night; r.study.groupSize = night ? 9 : 3; r.study.feedback = .silent
+        r.learning.limit = night ? 12 : 7; r.learning.varied = night; r.learning.mode = .manual
+        for i in 0..<(night ? 3 : 2) { r.learning.grade(Position(chapter: 78, verse: 10 + i, index: 1), .good) }
+        var plan = Curriculum()
+        plan.scope = .chapters; plan.chapters = [chapter]
+        r.course.configure(plan, corpus: corpus, known: r.study.memorized, weak: [])
+        r.beginMarker(at: Position(chapter: chapter, verse: 1, index: 0), through: Position(chapter: chapter, verse: 1, index: 1))
+        r.saveMarker()
+        r.study.begin(at: r.position)
+        for i in 0..<r.reading.verse(1).words.count {
+            r.study.follow(Position(chapter: chapter, verse: 1, index: i), spanStart: nil, in: r.reading)
+        }
+        r.study.finishSession()
+        return r
+    }
+    let first = try fill(a, 112, night: true), second = try fill(b, 95, night: false)
+    a.set("ali-hudhaifi", forKey: "reciter")
+    a.set(Data(), forKey: "quiz.config")
+    b.set(true, forKey: "passage.recited")
+    for db in dbs { db.set(true, forKey: "welcomeCompleted"); db.set(600, forKey: "reminder.minute") }
+    // Une lecture impossible ferait échouer la comparaison, jamais la réussir.
+    func values(_ db: UserDefaults) -> [String: Backup.Value]? { (try? Backup(of: db, app: "1.0"))?.values }
+    func contents(_ url: URL) -> [String: Backup.Value]? { (try? Backup(reading: Data(contentsOf: url)))?.values }
+    let one = try Backup(of: a, app: "1.0"), two = try Backup(of: b, app: "1.0")
+    precondition(one.values != two.values && one.values["quiz.config"] == nil && one.values["welcomeCompleted"] == nil)
+    precondition(one.known == 4 && one.words == 3 && one.marks == 2)
+    precondition(one.summary == "4 versets connus, 3 mots commencés, 2 marque-pages et surlignages.", one.summary)
+    precondition((try? Backup(of: c, app: "1.0"))?.summary.hasPrefix("Vos réglages") == true)
+
+    let bytes = try one.encoded(), read = try Backup(reading: bytes)
+    precondition(read.values == one.values && read.app == "1.0" && abs(read.date.timeIntervalSince(one.date)) < 1)
+    let aside = temp.appendingPathComponent("avant.json")
+    try read.replace(b, aside: aside, app: "1.0")
+    precondition(values(b) == one.values)
+    precondition(b.object(forKey: "passage.recited") == nil && b.integer(forKey: "reminder.minute") == 600 && b.bool(forKey: "welcomeCompleted"))
+    let back = try Reader(corpus: corpus, defaults: b)
+    precondition(back.position == first.position && back.night && back.size == 41.5 && back.edition == .madani1405 && !back.translateWhileReciting)
+    precondition(back.bookmarks == first.bookmarks && back.highlights == first.highlights && back.saved.map(\.id) == first.saved.map(\.id))
+    precondition(back.study.memorized == first.study.memorized && !back.study.reviews.logs(for: 112).isEmpty && back.study.totals.completed == 1)
+    precondition(back.course.today == first.course.today && back.learning.limit == 12 && back.learning.mode == .manual && back.learning.studiedToday == 3)
+    // L’ancien contenu, mis de côté, revient de la même façon.
+    let undo = try Backup(reading: Data(contentsOf: aside))
+    precondition(undo.values == two.values)
+    try undo.replace(b, aside: aside, app: "1.0")
+    precondition(values(b) == two.values && contents(aside) == one.values)
+    precondition((try? Reader(corpus: corpus, defaults: b))?.position == second.position)
+
+    // Sur l’iPhone, les deux journaux sont des fichiers.
+    let folders = ["un", "deux"].map { temp.appendingPathComponent($0, isDirectory: true) }
+    for f in folders { try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true) }
+    let journal = a.data(forKey: Journal.words.rawValue)!
+    try journal.write(to: Journal.words.file(in: folders[0]))
+    try b.data(forKey: Journal.verses.rawValue)!.write(to: Journal.verses.file(in: folders[1]))
+    a.removeObject(forKey: Journal.words.rawValue)
+    a.removeObject(forKey: Journal.verses.rawValue)
+    let filed = try Backup(of: a, folder: folders[0], app: "1.0")
+    precondition(filed.words == 3 && filed.values[Journal.verses.rawValue] == nil)
+    try filed.replace(b, folder: folders[1], aside: aside, app: "1.0")
+    precondition((try? Data(contentsOf: Journal.words.file(in: folders[1]))) == journal && b.object(forKey: Journal.words.rawValue) == nil)
+    precondition(!FileManager.default.fileExists(atPath: Journal.verses.file(in: folders[1]).path))
+    precondition(contents(aside)?[Journal.verses.rawValue] == two.values[Journal.verses.rawValue] && two.values[Journal.verses.rawValue] != nil)
+
+    // Un fichier étranger, coupé, plus récent ou modifié est refusé.
+    func refusal(_ data: Data) -> Backup.Failure? {
+        do { _ = try Backup(reading: data); return nil } catch { return error as? Backup.Failure }
+    }
+    let text = String(decoding: bytes, as: UTF8.self)
+    precondition(refusal(Data()) == .foreign && refusal(Data("{}".utf8)) == .foreign && refusal(Data(text.replacingOccurrences(of: "de Lafzya", with: "d’ailleurs").utf8)) == .foreign && refusal(bytes.prefix(bytes.count - 9)) == .foreign)
+    precondition(text.contains("\"version\":1") && refusal(Data(text.replacingOccurrences(of: "\"version\":1", with: "\"version\":2").utf8)) == .newer)
+    precondition(refusal(Data(text.replacingOccurrences(of: "41.5", with: "31.5").utf8)) == .damaged)
+    // Une valeur bien signée mais illisible, ou d’une autre forme, est refusée aussi.
+    func forged(_ key: String, _ value: Backup.Value) throws -> Data {
+        var values = one.values
+        values[key] = value
+        var root = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        root["values"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
+        root["sum"] = Backup.sum(values)
+        return try JSONSerialization.data(withJSONObject: root)
+    }
+    let sound = try forged("night", .flag(false))
+    precondition(refusal(sound) == nil)
+    for key in Backup.shapes.keys.sorted() where Backup.shapes[key] == .block {
+        let broken = try forged(key, .block(Data("[3".utf8)))
+        precondition(refusal(broken) == .damaged, key)
+    }
+    let shape = try forged("night", .count(1)), stranger = try forged("inconnu", .flag(true))
+    precondition(refusal(shape) == .damaged && refusal(stranger) == .damaged)
+    // Un bloc que l’app ne sait plus lire n’entre pas dans la sauvegarde.
+    c.set(Data("[3".utf8), forKey: "bookmarks")
+    c.set(true, forKey: "night")
+    let partial = try Backup(of: c, app: "1.0"), kept = try partial.encoded()
+    precondition(partial.values["bookmarks"] == nil && partial.values["night"] == .flag(true) && refusal(kept) == nil)
+
+    // Si l’écriture échoue, avant ou pendant la reprise, rien n’a changé.
+    let state = partial.values
+    func failed(_ work: () throws -> Void) -> Bool { do { try work(); return false } catch { return error as? Backup.Failure == .unsaved } }
+    precondition(failed { try one.replace(c, aside: temp.appendingPathComponent("absent/avant.json"), app: "1.0") })
+    precondition(values(c) == state)
+    precondition(failed { try one.replace(c, folder: temp.appendingPathComponent("absent"), aside: aside, app: "1.0") })
+    precondition(values(c) == state)
+    // Le second journal ne passe pas : le premier n’a pas bougé et aucun brouillon ne reste.
+    let blocked = Journal.verses.file(in: folders[1]).appendingPathExtension("reprise")
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+    let previous = try Data(contentsOf: Journal.words.file(in: folders[1]))
+    precondition(one.values[Journal.verses.rawValue] != nil && failed { try two.replace(b, folder: folders[1], aside: aside, app: "1.0") })
+    precondition((try? Data(contentsOf: Journal.words.file(in: folders[1]))) == previous && previous != two.values[Journal.words.rawValue]?.object as? Data)
+    let left = try FileManager.default.contentsOfDirectory(atPath: folders[1].path).sorted()
+    precondition(left == ["learning.json", "revisions.json.reprise"], "\(left)")
+    // Le second journal ne peut pas prendre sa place : le premier, déjà remplacé, revient.
+    try FileManager.default.removeItem(at: blocked)
+    let lost = Journal.verses.file(in: folders[1])
+    try FileManager.default.createSymbolicLink(at: lost, withDestinationURL: temp.appendingPathComponent("nulle-part"))
+    precondition(failed { try two.replace(b, folder: folders[1], aside: aside, app: "1.0") })
+    precondition((try? Data(contentsOf: Journal.words.file(in: folders[1]))) == previous)
+    let after = try FileManager.default.contentsOfDirectory(atPath: folders[1].path).sorted()
+    precondition(after == ["learning.json", "revisions.json"], "\(after)")
+    try FileManager.default.removeItem(at: lost)
+    try two.replace(b, folder: folders[1], aside: aside, app: "1.0")
+    let clean = try FileManager.default.contentsOfDirectory(atPath: folders[1].path).sorted()
+    precondition(clean == ["learning.json", "revisions.json"] && contents(aside)?[Journal.words.rawValue] == .block(previous), "\(clean)")
+
+    // Aucun réglage enregistré par l’app ne doit manquer à la sauvegarde.
+    let device: Set<String> = ["welcomeCompleted", "reminder.on", "reminder.minute"]
+    let folder = URL(fileURLWithPath: "Lafzya", isDirectory: true)
+    let sources = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+    precondition(sources.count > 20)
+    var used = Set<String>()
+    for file in sources {
+        let code = try String(contentsOf: file, encoding: .utf8)
+        for match in code.matches(of: #/(?:efaults\.[^\n]*?forKey: ?|AppStorage\()"([A-Za-z0-9.]+)"/#) { used.insert(String(match.1)) }
+    }
+    precondition(used.count > 30 && used.subtracting(device).subtracting(Backup.shapes.keys).isEmpty, "\(used.subtracting(Backup.shapes.keys))")
+    print("OK — sauvegarde : contenu identique, retour en arrière, fichiers refusés, échec d’écriture et réglages au complet.")
+}
+
+// Les versets semblables : ce qui change, l’extrait montré et l’endroit où les deux textes se séparent.
+do {
+    let nuh11 = Position(chapter: 71, verse: 11, index: 0)
+    var books = [Int: Reading]()
+    for n in 1...114 { books[n] = try corpus.read(n) }
+    let hud = try corpus.similar(to: nuh11, books: &books)[0].fork!
+    precondition(hud.at.id == "71:12:1" && hud.other.id == "11:52:11" && hud.from.id == "71:11:1")
+    precondition(hud.prefix.map(\.arabic) == books[71]!.verse(11).words.map(\.arabic))
+    func bare(_ text: String) -> String { LocalSearch.fold(text).filter { !"\u{6E5}\u{6E6}".contains($0) } }
+    var forked = 0, shared = 0
+    for key in corpus.echoes.keys {
+        let parts = key.split(separator: ":").map { Int($0)! }
+        let p = Position(chapter: parts[0], verse: parts[1], index: 0)
+        let list = try corpus.similar(to: p, books: &books)
+        precondition(list.map(\.other.position.key) == corpus.echoes(of: p).map { $0.chapter * 1000 + $0.verse })
+        for item in list {
+            for part in [item.own, item.other] {
+                let count = part.verse.words.count
+                precondition(part.range.count == min(count, SimilarVerse.limit) && part.range.upperBound <= count, key)
+                precondition(part.verse.id == part.position.verse && part.changed.allSatisfy { $0 < count })
+            }
+            // Un extrait contient toujours des mots communs des deux côtés.
+            precondition(item.own.range.contains { !item.own.changed.contains($0) } && item.other.range.contains { !item.other.changed.contains($0) }, key)
+            guard let fork = item.fork else { continue }
+            forked += 1
+            shared += fork.prefix.count
+            let here = books[fork.at.chapter]!, there = books[fork.other.chapter]!
+            precondition(bare(fork.answer.arabic) != bare(fork.alternative.arabic), key)
+            precondition(here.verse(fork.at.verse).words[fork.at.index].arabic == fork.answer.arabic)
+            precondition(there.verse(fork.other.verse).words[fork.other.index].arabic == fork.alternative.arabic)
+            precondition((3...8).contains(fork.prefix.count) && fork.from.verse > 0 && here.distance(fork.at) - here.distance(fork.from) == fork.prefix.count)
+            // La question porte sur le verset ouvert, ou sur le premier mot du suivant.
+            precondition(fork.at.chapter == p.chapter && (fork.at.verse == p.verse || fork.at.verse == p.verse + 1 && fork.at.index == 0), key)
+            for (n, word) in fork.prefix.enumerated() {
+                let q = there.position(at: there.distance(fork.other) - fork.prefix.count + n)
+                let twin = there.verse(q.verse).words[q.index].arabic
+                precondition(bare(word.arabic) == bare(twin), key)
+            }
+        }
+    }
+    // La plus longue partie commune passe avant les autres, et presque chaque paire donne une question.
+    precondition(forked == 17_673 && shared == 68_839, "\(forked) \(shared)")
+    // Un long verset se resserre autour de l’endroit où les textes se séparent.
+    precondition(SimilarVerse.window(24, after: 3) == 0..<24 && SimilarVerse.window(60, after: 4) == 0..<24)
+    precondition(SimilarVerse.window(60, after: 30) == 14..<38 && SimilarVerse.window(60, after: 60) == 36..<60)
+    let opening = try corpus.similar(to: Position(chapter: 71, verse: 0, index: 0), books: &books)
+    precondition(opening.isEmpty)
+
+    // Chaque confusion que la récitation peut noter donne une question juste.
+    let id = "Lafzya-Suites-\(UUID().uuidString)", db = UserDefaults(suiteName: id)!
+    defer { db.removePersistentDomain(forName: id) }
+    let r = try Reader(corpus: corpus, defaults: db)
+    var pairs = [ForkMatch](), spots = 0
+    for row in corpus.mushaf.pages {
+        for p in row.map(\.position) where p.verse > 0 && r.learning.forked(p) {
+            spots += 1
+            pairs += r.learning.alternatives(p).map { ForkMatch(expected: p, heard: $0) }
+        }
+    }
+    let made = try corpus.continuations(pairs, books: &books)
+    precondition(spots == 5041 && pairs.count == 18_042 && made.allSatisfy { $0.prefix.count >= 4 })
+    // Restent sans question 44 suites d’un même verset et 8 mots qui s’écrivent avec les mêmes lettres, comme وَإِن et وَأَنَّ.
+    precondition(pairs.filter { $0.expected.key == $0.heard.key }.count == 44 && made.count == pairs.count - 52, "\(made.count)")
+
+    // Le défi ne propose que des passages où une autre suite existe, après les mots donnés.
+    var config = QuizConfig()
+    config.count = 40
+    precondition(config.questions(.similar, reader: r).isEmpty)
+    r.study.setKnown(corpus.chapters[111], true)
+    precondition(!config.questions(.random, reader: r).isEmpty && config.questions(.similar, reader: r).isEmpty)
+    for n in [2, 7, 26, 55, 71] { r.study.setKnown(corpus.chapters[n - 1], true) }
+    let asked = config.questions(.similar, reader: r)
+    precondition(asked.count == 40 && asked.allSatisfy { q in
+        q.expected.contains(where: r.learning.forked) && q.words.allSatisfy { r.study.memorized.contains($0.key) }
+    })
+    print("OK — versets semblables, extraits, suites à départager, confusions et défi.")
 }

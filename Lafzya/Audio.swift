@@ -93,7 +93,7 @@ enum MicrophoneFailure: Error { case denied, unavailable }
 // Un seul tap alimente le moteur et, sur demande, une mémoire circulaire de 24 s.
 // Aucun fichier de séance complète n’est créé.
 final class LocalMicrophone: @unchecked Sendable {
-    private let session: TilawaSession
+    private var session: TilawaSession
     private let engine = AVAudioEngine()
     private let capture: Bool
     private let lock = NSLock()
@@ -108,7 +108,7 @@ final class LocalMicrophone: @unchecked Sendable {
     private init(_ live: TilawaSession, capture: Bool) {
         self.session = live
         self.capture = capture
-        if capture { ring = Array(repeating: 0, count: Self.rate * 24) }
+        ring = Array(repeating: 0, count: Self.rate * 24)
     }
     @MainActor static func open(_ live: TilawaSession, capture: Bool) async throws -> LocalMicrophone {
         let granted: Bool = await withCheckedContinuation { c in
@@ -153,9 +153,21 @@ final class LocalMicrophone: @unchecked Sendable {
         guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
         let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         session.pushAudio(samples, sampleRate: 16000)
-        guard capture else { return }
         for sample in samples { ring[cursor % ring.count] = sample; cursor += 1 }
         flush(final: false)
+    }
+
+    // Une écoute neuve prend la suite, avec les dernières secondes de son : rien de ce qui vient d’être dit n’est perdu.
+    func pass(to next: TilawaSession, last seconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        session = next
+        var start = cursor - min(cursor, ring.count, max(0, Int(seconds * Double(Self.rate))))
+        while start < cursor {
+            let end = min(cursor, start + Self.rate / 5)
+            next.pushAudio((start..<end).map { ring[$0 % ring.count] }, sampleRate: 16000)
+            start = end
+        }
     }
 
     func mark(_ id: String, ms: Double) {
@@ -198,7 +210,12 @@ final class LocalMicrophone: @unchecked Sendable {
     }
     func stop() async throws -> [TilawaEvent] {
         closeInput()
-        return try await session.end()
+        return try await current.end()
+    }
+    private var current: TilawaSession {
+        lock.lock()
+        defer { lock.unlock() }
+        return session
     }
     deinit { closeInput() }
 }

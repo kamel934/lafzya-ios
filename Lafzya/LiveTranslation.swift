@@ -3,6 +3,7 @@ import UIKit
 
 // La traduction en direct : le verset entendu, en grand, posé sur la barre.
 // Les mots récités prennent l’encre, le mot en cours l’orange, la suite attend en gris.
+// Tant que la voix récite un passage pas encore trouvé, l’ancien verset passe au gris : il n’est plus celui qu’on entend.
 struct LiveTranslation: View {
     let reader: Reader
     let voice: RecitationController
@@ -10,7 +11,9 @@ struct LiveTranslation: View {
     let fold: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    private var resting: Bool { voice.quiet && !voice.seeking }
     private var title: String {
+        if voice.seeking { return "Lafzya cherche le verset" }
         if let p = voice.heard { return reader.place(p) }
         return voice.state == .preparing ? "Préparation du micro" : "Lafzya écoute"
     }
@@ -19,8 +22,8 @@ struct LiveTranslation: View {
         VStack(spacing:0) {
             HStack(spacing:9) {
                 Image(systemName:"waveform").font(.system(size:16,weight:.bold))
-                    .foregroundStyle(voice.quiet ? ink.soft : ink.wave)
-                    .symbolEffect(.variableColor.iterative,isActive:!reduced && !voice.quiet)
+                    .foregroundStyle(resting ? ink.soft : ink.wave)
+                    .symbolEffect(.variableColor.iterative,isActive:!reduced && !resting)
                     .accessibilityHidden(true)
                 Text(title).font(.system(size:15,weight:.semibold)).monospacedDigit().foregroundStyle(ink.soft)
                     .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth:.infinity,alignment:.leading)
@@ -31,11 +34,13 @@ struct LiveTranslation: View {
             }.padding(.leading,24).padding(.trailing,8)
             Group {
                 if voice.heard == nil {
-                    Text("Approchez l’iPhone de la voix. Le français apparaîtra mot à mot.")
+                    Text(voice.seeking ? "La voix est bien entendue. Le français arrive dès que le verset est reconnu."
+                         : "Approchez l’iPhone de la voix. Le français apparaîtra mot à mot.")
                         .font(.system(size:LiveText.size,weight:.semibold)).lineSpacing(3).foregroundStyle(Color(uiColor:ink.wait))
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 } else {
-                    LiveVerse(reader:reader,position:reader.position,quiet:voice.quiet,night:ink.night,still:reduced)
+                    LiveVerse(reader:reader,position:reader.position,quiet:voice.quiet,seeking:voice.seeking,
+                              night:ink.night,still:reduced)
                 }
             }
             .frame(height:LiveText.line * LiveText.rows)
@@ -48,6 +53,7 @@ private struct LiveVerse: UIViewRepresentable {
     let reader: Reader
     let position: Position
     let quiet: Bool
+    let seeking: Bool
     let night: Bool
     let still: Bool
 
@@ -58,7 +64,7 @@ private struct LiveVerse: UIViewRepresentable {
         if view.verse != position.key {
             view.show(reader.verse.meaning, parts:reader.corpus.frenchParts(of:reader.verse,in:position.chapter), verse:position.key)
         }
-        view.follow(position.index, active:reader.corpus.frenchRange(at:position,in:reader.verse), quiet:quiet, night:night)
+        view.follow(position.index, active:reader.corpus.frenchRange(at:position,in:reader.verse), quiet:quiet, seeking:seeking, night:night)
     }
 }
 
@@ -72,7 +78,7 @@ final class LiveText: UITextView {
     private(set) var verse: Int?
     private var parts: [FrenchPart] = []
     private var active: NSRange?
-    private var state: (index:Int,quiet:Bool,night:Bool)?
+    private var state: (index:Int,quiet:Bool,seeking:Bool,night:Bool)?
     private var moved = false
     private var fitted: CGFloat = 0
     private var drawn = LiveText.size
@@ -109,19 +115,19 @@ final class LiveText: UITextView {
         accessibilityLabel = text
     }
 
-    func follow(_ index: Int, active range: NSRange?, quiet: Bool, night: Bool) {
-        if let state, state == (index,quiet,night) { return }
-        state = (index,quiet,night)
+    func follow(_ index: Int, active range: NSRange?, quiet: Bool, seeking: Bool, night: Bool) {
+        if let state, state == (index,quiet,seeking,night) { return }
+        state = (index,quiet,seeking,night)
         // Quelques mots n’ont pas de traduction propre : le repère précédent reste allumé.
         if let range { active = range }
         else if index == 0 { active = nil }
         let ink = BarInk(night:night)
         storage.beginEditing()
         for part in parts {
-            let said = quiet || part.index <= index
+            let said = !seeking && (quiet || part.index <= index)
             storage.addAttribute(.foregroundColor,value:said ? UIColor(ink.text) : ink.wait,range:part.range)
         }
-        if let active, !quiet, NSMaxRange(active) <= storage.length {
+        if let active, !quiet, !seeking, NSMaxRange(active) <= storage.length {
             storage.addAttribute(.foregroundColor,value:ink.root,range:active)
         }
         storage.endEditing()

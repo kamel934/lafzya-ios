@@ -151,6 +151,7 @@ struct CourseDay: Codable, Equatable, Identifiable {
     }
 
     private func save() { defaults.set(try? JSONEncoder().encode(data),forKey:"course.v1") }
+    static func reads(_ bytes:Data) -> Bool { (try? JSONDecoder().decode(Record.self,from:bytes)) != nil }
 
     func batch(_ candidates: [Int], plan: Curriculum) -> [Int] {
         var used = Set<Int>(), result = [Int]()
@@ -199,6 +200,15 @@ struct CourseDay: Codable, Equatable, Identifiable {
         advance(&state, plan:plan, known:known, weak:weak, now:now)
         data = state
         save()
+    }
+
+    // La séance qui attendra ce jour-là si l’app n’est pas ouverte d’ici là.
+    func expected(on date:Date, known:Set<Int>, weak:Set<Int>) -> CourseDay? {
+        guard let plan = settings else { return nil }
+        if data.day == Calendar.current.startOfDay(for:date) { return today }
+        var state = data
+        advance(&state,plan:plan,known:known,weak:weak,now:date)
+        return state.snapshot
     }
 
     // Une prévision possède sa propre copie du cycle. Consulter le calendrier ne

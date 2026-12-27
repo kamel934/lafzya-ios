@@ -26,7 +26,7 @@ struct TafsirView: View {
             }.padding(.horizontal,18)
             Divider()
             CommentaryBody(request:request, meaning:reader.reading.verse(request.verse).meaning,
-                           palette:palette).id(request)
+                           similar:reader.corpus.echoes(of:p).count, palette:palette).id(request)
         }
         .background(palette.paper)
         .navigationTitle("\(reader.reading.chapter.name) · \(request.verse)")
@@ -51,6 +51,7 @@ struct TafsirView: View {
 private struct CommentaryBody: View {
     let request: TafsirRequest
     let meaning: String
+    let similar: Int
     let palette: Palette
     @State private var content: Commentary?
     @State private var failed = false
@@ -66,6 +67,17 @@ private struct CommentaryBody: View {
                 }
                 .padding(12).frame(maxWidth:.infinity,alignment:.leading)
                 .background(palette.panel,in:RoundedRectangle(cornerRadius:16))
+                if similar > 0 {
+                    NavigationLink(value:Panel.similar) {
+                        HStack(spacing:8) {
+                            Label("Versets semblables",systemImage:"arrow.triangle.branch")
+                            Spacer(minLength:0)
+                            Text("\(similar)").monospacedDigit().foregroundStyle(palette.muted)
+                            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(palette.muted)
+                        }.font(.subheadline.weight(.medium)).padding(.horizontal,12).frame(minHeight:46)
+                            .background(palette.panel,in:RoundedRectangle(cornerRadius:16)).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
                 if let content {
                     VStack(alignment:.leading,spacing:4) {
                         Text("Tafsir · \(content.range)").font(.system(.headline,design:.serif))

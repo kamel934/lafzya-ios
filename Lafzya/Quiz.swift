@@ -2,12 +2,13 @@ import Foundation
 import Observation
 
 enum QuizSource: String, CaseIterable {
-    case warm = "Échauffement", weak = "Points faibles", random = "Défi aléatoire"
+    case warm = "Échauffement", weak = "Points faibles", similar = "Versets semblables", random = "Défi aléatoire"
     case goal = "Mon programme", chapters = "Sourates", juz = "Juz", hizb = "Hizb", pages = "Pages", passage = "Versets"
     var symbol: String {
         switch self {
         case .warm: return "sun.max.fill"
         case .weak: return "target"
+        case .similar: return "arrow.triangle.branch"
         case .random: return "shuffle"
         case .goal: return "calendar"
         case .chapters: return "books.vertical"
@@ -65,7 +66,7 @@ struct QuizConfig: Codable {
                 switch source {
                 case .warm: eligible = known.contains(p.key) && !weak.contains(p.key)
                 case .weak: eligible = weak.contains(p.key)
-                case .random: eligible = known.contains(p.key)
+                case .random, .similar: eligible = known.contains(p.key)
                 case .goal: eligible = goal.contains(p.key)
                 case .chapters: eligible = chapters.contains(p.chapter)
                 case .pages: eligible = (first...last).contains(page+1)
@@ -100,7 +101,10 @@ struct QuizConfig: Codable {
             }
             let words = group[i..<end].map(\.position)
             let cue = min(3,max(1,words.count/4))
-            result.append(Question(words:words,cue:cue))
+            let question = Question(words:words,cue:cue)
+            // Ce défi passe toujours par un endroit où les mêmes mots mènent ailleurs à une autre suite.
+            if source == .similar && !question.expected.contains(where:reader.learning.forked) { continue }
+            result.append(question)
             if result.count == (duration == .rounds ? count : 30) { break }
         }
         return result

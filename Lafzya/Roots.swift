@@ -140,6 +140,11 @@ final class Roots {
         }
     }
 
+    // Tout ce que ce mot veut dire dans le Coran, chaque sens une seule fois.
+    func meanings(of lemma: Lemma) -> [String] {
+        rows("SELECT DISTINCT w.fr FROM uses u JOIN texts.words w ON w.k=u.k AND w.i=u.i WHERE u.lemma=?1", lemma.id) { Self.text($0, 0) }
+    }
+
     func passage(_ use: Use, in corpus: Corpus) -> Passage? {
         let p = use.position
         let sql = "SELECT w.ar,v.fr FROM texts.words w JOIN texts.verses v ON v.k=w.k WHERE w.k=?1 AND w.i=?2"

@@ -93,7 +93,7 @@ struct ChapterHistory: View {
                         Text(String(archive.count)).font(.subheadline.bold()).foregroundStyle(palette.muted)
                     }
                     if archive.isEmpty {
-                        Label("Tes séances au micro apparaîtront ici une fois terminées.",systemImage:"clock.arrow.circlepath")
+                        Label("Vos séances au micro apparaîtront ici une fois terminées.",systemImage:"clock.arrow.circlepath")
                             .font(.subheadline).foregroundStyle(palette.muted).padding(16)
                             .frame(maxWidth:.infinity,alignment:.leading).lafzyaCard(palette)
                     }
@@ -158,7 +158,7 @@ struct ChapterHistory: View {
                 Image(systemName:"brain.head.profile").font(.title3).foregroundStyle(palette.berry)
                 VStack(alignment:.leading,spacing:3) {
                     Text("Maîtrise estimée").font(.subheadline.bold())
-                    Text(mastery.map { "\($0.measured) sur \(chapter.count) versets évalués" } ?? "Récite de mémoire pour l’estimer")
+                    Text(mastery.map { "\($0.measured) sur \(chapter.count) versets évalués" } ?? "Récitez de mémoire pour l’estimer")
                         .font(.caption).foregroundStyle(palette.muted)
                 }
                 Spacer(minLength:2)
@@ -379,7 +379,7 @@ struct StudySettings: View {
                 }
                 DisclosureGroup("Contrôles avancés") {
                     Toggle("Prononciation et tajwid", isOn: $study.vowels)
-                    Text("Tilawa V5 vérifie les voyelles, la chadda, certaines lettres et règles de tajwid. Ces indications sont expérimentales et ne changent pas tes dates de révision.")
+                    Text("Tilawa V5 vérifie les voyelles, la chadda, certaines lettres et règles de tajwid. Ces indications sont expérimentales et ne changent pas vos dates de révision.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -396,7 +396,7 @@ struct StudySettings: View {
         }
         Section {
             DisclosureGroup("Comment sont choisies les dates ?") {
-                Text("FSRS 6 vise 90 % de rappel. Le programme privilégie les versets que tu risques d’oublier avant ta prochaine séance. Les erreurs et les indices rapprochent la révision. Une pause de 4 à 12 secondes entre deux mots du même verset peut aussi la rapprocher si elle se répète sur deux jours de pratique. Elle ne compte jamais comme erreur. Tu peux modifier la note dans le bilan.").font(.footnote)
+                Text("FSRS 6 vise 90 % de rappel. Le programme privilégie les versets que vous risquez d’oublier avant votre prochaine séance. Les erreurs et les indices rapprochent la révision. Une pause de 4 à 12 secondes entre deux mots du même verset peut aussi la rapprocher si elle se répète sur deux jours de pratique. Elle ne compte jamais comme erreur. Vous pouvez modifier la note dans le bilan.").font(.footnote)
             }
         } header: { Text("Révisions") }
     }
@@ -418,7 +418,7 @@ struct KnownChapters: View {
                     .font(.subheadline).foregroundStyle(palette.muted)
             }
             Section("Mes sourates") {
-                ForEach(chapters.filter { $0.matches(query) }) { c in
+                ForEach(reader.corpus.chapterList(descending: false, query: query)) { c in
                     let count = counts[c.id - 1]
                     HStack(spacing: 12) {
                         Button { study.setKnown(c, count != c.count) } label: {
@@ -478,8 +478,10 @@ struct KnownChapters: View {
 
 struct WordHistory: View {
     let reader: Reader
+    @State private var forks: [Continuation]?
 
     var body: some View {
+        let confused = reader.learning.confusions
         let recent = reader.study.reviews.difficulties()
         let history = reader.study.history
         let grouped = Dictionary(grouping: history, by: \.position)
@@ -497,7 +499,26 @@ struct WordHistory: View {
                     Text("Les 12 dernières séances masquées par mot comptent, avec plus de poids pour les plus récentes. Une ampoule indique un indice, un œil un mot dévoilé.")
                 }
             }
-            if words.isEmpty && recent.isEmpty {
+            if let forks, !forks.isEmpty {
+                Section {
+                    ForEach(forks) { fork in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(reader.reference(fork.at)).font(.subheadline.weight(.medium))
+                            Text("Vous avez continué avec \(reader.reference(fork.other))").font(.caption).foregroundStyle(.secondary)
+                        }.swipeActions {
+                            Button("Retirer", role: .destructive) {
+                                reader.learning.dismiss(ForkMatch(expected: fork.at, heard: fork.other))
+                            }
+                        }
+                    }
+                    NavigationLink { ForkPractice(reader: reader, forks: forks) } label: {
+                        Label("Trouver la suite", systemImage: "arrow.triangle.branch")
+                    }
+                } header: { Text("Versets confondus") } footer: {
+                    Text("Après les mêmes mots, la récitation est passée à un autre verset.")
+                }
+            }
+            if words.isEmpty && recent.isEmpty && (forks ?? []).isEmpty && (forks != nil || confused.isEmpty) {
                 ContentUnavailableView("Aucun mot à revoir", systemImage: "checkmark.circle",
                     description: Text("Les erreurs de récitation confirmées apparaîtront ici."))
             } else if !words.isEmpty {
@@ -515,6 +536,13 @@ struct WordHistory: View {
             }
         }
         .navigationTitle("Erreurs par mot")
+        .task(id: confused.map(\.id)) {
+            let corpus = reader.corpus
+            forks = await Task.detached {
+                var books = [Int: Reading]()
+                return (try? corpus.continuations(confused, books: &books)) ?? []
+            }.value
+        }
     }
 }
 
@@ -570,88 +598,6 @@ struct HistoryRow: View {
     }
 }
 
-struct EchoList: View {
-    let reader: Reader
-
-    var body: some View {
-        let key = "\(reader.position.chapter):\(reader.position.verse)"
-        let matches = reader.corpus.echoes[key] ?? []
-        List {
-            if matches.isEmpty {
-                ContentUnavailableView("Aucun rapprochement trouvé", systemImage: "text.magnifyingglass",
-                    description: Text("L’index compare les mots communs. D’autres ressemblances peuvent exister."))
-            } else {
-                Section {
-                    ForEach(matches) { match in
-                        NavigationLink("Trouver la suite") {
-                            ForkExercise(reader: reader, start: reader.position, pair: match)
-                        }
-                        EchoPair(reader: reader, match: match)
-                    }
-                } header: {
-                    Text("\(key) · \(matches.count) rapprochements")
-                } footer: {
-                    Text("Comparaison automatique du vocabulaire, sans les signes de vocalisation. Les mots soulignés diffèrent. Le sens français de chaque verset est donné pour le contexte.")
-                }
-            }
-        }
-        .navigationTitle("Versets similaires")
-    }
-}
-
-private struct EchoPair: View {
-    let reader: Reader
-    let match: Echo
-    @State private var other: Verse?
-    @State private var failed = false
-
-    var body: some View {
-        let p = Position(chapter: match.chapter, verse: match.verse, index: 0)
-        VStack(alignment: .leading, spacing: 12) {
-            if let other {
-                if match.left.isEmpty && match.right.isEmpty {
-                    Text("Mêmes mots").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                excerpt(reader.verse, chapter: reader.position.chapter, changed: match.left)
-                Divider()
-                excerpt(other, chapter: match.chapter, changed: match.right)
-                Button("Ouvrir le verset \(match.id)") {
-                    reader.open(match.chapter, at: p)
-                }.buttonStyle(.borderless)
-            } else if failed { Text("Passage indisponible") }
-            else { ProgressView() }
-        }
-        .padding(.vertical, 8)
-        .task(id: match.id) {
-            if let book = try? reader.corpus.read(p.chapter), book.contains(p) {
-                other = book.verse(p.verse)
-            } else { failed = true }
-        }
-    }
-
-    private func excerpt(_ verse: Verse, chapter: Int, changed: [Int]) -> some View {
-        let palette = Palette(night: reader.night)
-        var line = AttributedString()
-        for (i,word) in verse.words.enumerated() {
-            if i > 0 { line.append(AttributedString(" ")) }
-            var part = AttributedString(word.arabic)
-            if changed.contains(i) {
-                part.foregroundColor = palette.berry
-                part.underlineStyle = .single
-            }
-            line.append(part)
-        }
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("\(reader.corpus.chapters[chapter - 1].name) · \(verse.id)")
-                .font(.caption.weight(.semibold)).foregroundStyle(palette.berry)
-            Text(line).font(.custom(Typeface.hafs, fixedSize: 25))
-                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                .environment(\.layoutDirection, .rightToLeft)
-            Text(verse.meaning).font(.system(.subheadline, design: .serif))
-        }
-    }
-}
-
 struct ReadingLogView: View {
     let reader: Reader
     @State private var today = false
@@ -684,11 +630,17 @@ struct ReadingLogView: View {
                 CalendarSection(learning: reader.learning)
                 VStack(spacing: 8) {
                     HStack {
-                        Text("Coran").fontWeight(.semibold)
+                        Text("Récitation").fontWeight(.semibold)
                         Spacer()
                         Text("\(recited.count) / \(total) versets").monospacedDigit()
                     }.font(.subheadline)
                     ProgressView(value: Double(recited.count), total: Double(total)).tint(palette.berry)
+                    HStack {
+                        Text("Mémorisation").fontWeight(.semibold)
+                        Spacer()
+                        Text("\(reader.study.memorized.count) / \(total) versets").monospacedDigit()
+                    }.font(.subheadline).padding(.top, 6)
+                    ProgressView(value: Double(reader.study.memorized.count), total: Double(total)).tint(palette.accent)
                 }
                 Divider()
                 HStack {
@@ -761,60 +713,6 @@ struct ReadingLogView: View {
     }
 }
 
-struct StatisticsView: View {
-    let reader: Reader
-
-    var body: some View {
-        let study = reader.study
-        let stats = study.totals
-        let total = reader.corpus.chapters.reduce(0) { $0 + $1.count }
-        let palette = Palette(night: reader.night)
-        List {
-            Section {
-                NavigationLink {
-                    ReadingLogView(reader: reader)
-                } label: {
-                    Label("Ma lecture", systemImage: "book.pages")
-                }
-                meter("Achèvement du Coran", stats.unique.count, total, palette.accent)
-                meter("Mémorisation", study.memorized.count, total, palette.berry)
-            } footer: {
-                Text("L’achèvement compte chaque verset récité en entier une seule fois. La mémorisation inclut vos sélections et les versets récités en mode masqué.")
-            }
-            Section {
-                LabeledContent("Versets récités", value: String(stats.completed))
-                LabeledContent("Dont répétitions", value: String(stats.completed - stats.unique.count))
-                LabeledContent("Temps estimé", value: stats.duration)
-            } header: {
-                Text("Récitation au micro")
-            } footer: {
-                Text("Le temps estimé repose sur les changements de mot reconnus, avec au plus trois secondes par intervalle. Les indices et les pages simplement consultées ne comptent pas.")
-            }
-            Section {
-                NavigationLink("Mon programme") { CourseView(reader:reader) }
-                if study.reviews.last != nil {
-                    NavigationLink("Dernier bilan") { SessionReport(reader: reader) }
-                }
-            }
-        }
-        .navigationTitle("Statistiques")
-    }
-
-    private func meter(_ name: String, _ n: Int, _ total: Int, _ color: Color) -> some View {
-        let fraction = Double(n) / Double(total)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(name).font(.headline)
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(n) / \(total)").font(.system(.title2, design: .serif))
-                Spacer()
-                Text(fraction.formatted(.percent.precision(.fractionLength(1))))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(color)
-            }
-            ProgressView(value: fraction).tint(color)
-        }.padding(.vertical, 9)
-    }
-}
-
 struct BookmarksView: View {
     let reader: Reader
     @State private var tone: MarkerTone?
@@ -824,7 +722,7 @@ struct BookmarksView: View {
         List {
             if reader.highlights.isEmpty && reader.bookmarks.isEmpty {
                 ContentUnavailableView("Vos favoris",systemImage:"bookmark",
-                    description:Text("Touchez le ruban en haut pour garder une page. Pour surligner, maintenez un mot puis glissez jusqu’au dernier."))
+                    description:Text("Pour garder une page, touchez Garder dans Options. Pour surligner, maintenez un mot puis glissez jusqu’au dernier."))
             }
             if let undo = reader.markerUndo {
                 Button { reader.undoMarker() } label: {

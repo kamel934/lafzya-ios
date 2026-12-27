@@ -51,13 +51,20 @@ struct WordCardsHome: View {
     @State private var sourate = [Position]()
     @State private var occurrences = [Position]()
     @State private var revealed: Position?
+    private struct Prompt {
+        let exercise: WordExercise
+        let chapter: String
+        let verse: Verse
+    }
+    @State private var prompt: Prompt?
+    @State private var picked: Position?
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var words: Learning { reader.learning }
     private var palette: Palette { Palette(night:reader.night) }
     private var ink: Color { Color(uiColor:palette.ink) }
     private var colors: [Color] {
-        palette.night ? [.cyan,Palette.apricot,Palette.guava] :
-        [Color(uiColor:UIColor(rgb:0x335C9C)),Color(uiColor:UIColor(rgb:0x925008)),palette.berry]
+        palette.night ? [.cyan,Palette.apricot,Palette.guava,palette.success] :
+        [Color(uiColor:UIColor(rgb:0x335C9C)),Color(uiColor:UIColor(rgb:0x925008)),palette.berry,palette.success]
     }
 
     var body: some View {
@@ -97,12 +104,22 @@ struct WordCardsHome: View {
                     deckTitle = "Al-Masad"
                     deck = demo
                     round = WordRound(demo,free:true)
+                    prepare(.card)
                     started = true
                     if args.contains("-Seconde") {
                         for grade in [Grade.again,.good,.good] { round.answer(grade,learning:words) }
+                        prepare(.card)
                         revealed = round.current
                     }
                 }
+            } else if args.contains("-Sens") || args.contains("-Trou") {
+                deckTitle = "An-Naba"
+                round = WordRound([Position(chapter:78,verse:10,index:2)],free:true)
+                started = true
+                prepare(args.contains("-Sens") ? .meaning : .gap)
+                if args.contains("-Faux") { picked = prompt?.exercise.choices.first { $0.position != round.current }?.position }
+                if args.contains("-Faux") || args.contains("-Trouve") { revealed = round.current }
+                if args.contains("-Trouve") { picked = round.current }
             } else if args.contains("-DeckDemo") {
                 let demo = Array(program.prefix(7).reversed())
                 if demo.count == 7 {
@@ -353,7 +370,7 @@ struct WordCardsHome: View {
         let now = Date()
         let ready = queue.filter { (words.nextDate($0) ?? .distantPast) <= now }
         round = WordRound(ready.isEmpty ? queue.sorted { (words.nextDate($0) ?? now) < (words.nextDate($1) ?? now) } : ready)
-        revealed = nil
+        prepare()
         started = true
     }
 
@@ -364,8 +381,25 @@ struct WordCardsHome: View {
         deckTitle = title
         deck = positions
         round = WordRound(draw,free:true)
-        revealed = nil
+        prepare()
         started = true
+    }
+
+    // La carte se prépare une seule fois : l’écran est redessiné chaque seconde.
+    private func prepare(_ kind:WordExercise.Kind? = nil) {
+        revealed = nil
+        picked = nil
+        prompt = nil
+        guard let p = round.current, let book = try? reader.corpus.read(p.chapter), book.contains(p) else { return }
+        let turn = kind?.rawValue ?? (!words.varied ? 0 : round.free ? round.turn : words.answers(p))
+        var random = SystemRandomNumberGenerator()
+        let exercise = WordExercise.make(p,turn:turn,corpus:reader.corpus,learning:words,roots:reader.roots,using:&random)
+        prompt = Prompt(exercise:exercise,chapter:book.chapter.name,verse:book.verse(p.verse))
+    }
+
+    private func settle(_ grade:Grade) {
+        round.answer(grade,learning:words)
+        prepare()
     }
 
     private var studyPage: some View {
@@ -388,7 +422,7 @@ struct WordCardsHome: View {
                 }
             }
             ToolbarItem(placement:.topBarTrailing) {
-                Button { round.undo(learning:words); revealed = nil } label: {
+                Button { round.undo(learning:words); prepare() } label: {
                     Image(systemName:"arrow.uturn.backward")
                 }.disabled(!round.canUndo).accessibilityLabel("Annuler la dernière réponse")
             }
@@ -403,15 +437,14 @@ struct WordCardsHome: View {
             Text(date,style:.timer).font(.title3.monospacedDigit()).padding(10)
             Spacer()
             StudyCommit(title:"Retour aux paquets") { started = false }
-        } else if let position = round.current,
-           let book = try? reader.corpus.read(position.chapter), book.contains(position) {
-            let verse = book.verse(position.verse)
-            let word = verse.words[position.index]
+        } else if let prompt, let position = round.current, prompt.exercise.position == position {
+            let verse = prompt.verse, word = verse.words[position.index]
             let shown = revealed == position
+            let missing = prompt.exercise.kind == .gap && !shown
             ScrollView {
                 VStack(spacing:16) {
                     HStack {
-                        Text("\(book.chapter.name) · \(position.verse)" + (words.isChosen(position) ? " · choisi par vous" : ""))
+                        Text("\(prompt.chapter) · \(position.verse)" + (words.isChosen(position) ? " · choisi par vous" : ""))
                         Spacer()
                         Text(words.frequency(position) == 1 ? "1 occurrence" : "\(words.frequency(position)) occurrences")
                     }.font(.caption).foregroundStyle(palette.muted)
@@ -420,48 +453,61 @@ struct WordCardsHome: View {
                             .foregroundStyle(palette.berry).padding(.horizontal,10).padding(.vertical,4)
                             .background(palette.berry.opacity(0.08),in:Capsule())
                     }
-                    Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:43))
-                        .lineLimit(1).minimumScaleFactor(0.65)
-                    if shown {
-                        Text(word.french).font(.system(.title3,design:.serif).weight(.semibold)).foregroundStyle(palette.berry)
-                    } else {
-                        Text("Quel est le sens de ce mot ?").font(.footnote).foregroundStyle(palette.muted)
+                    if !missing {
+                        Text(word.arabic).font(.custom(Typeface.hafs,fixedSize:43))
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                    if shown || missing {
+                        Text(missing ? word.heading : word.french)
+                            .font(.system(.title3,design:.serif).weight(.semibold)).foregroundStyle(palette.berry)
+                    }
+                    if !shown {
+                        Text(missing ? "Quel mot manque dans ce verset ?" : "Quel est le sens de ce mot ?")
+                            .font(.footnote).foregroundStyle(palette.muted)
                     }
                     Divider()
-                    contextLine(verse,position.index)
+                    contextLine(verse,position.index,missing:missing)
                     if shown {
                         Text(verse.meaning).font(.subheadline).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
                             .foregroundStyle(palette.muted)
                     }
                 }.multilineTextAlignment(.center).padding(18)
-                    .frame(maxWidth:.infinity,minHeight:244).lafzyaCard(palette)
+                    .frame(maxWidth:.infinity,minHeight:prompt.exercise.kind == .card ? 244 : 0).lafzyaCard(palette)
                     .padding(16).contentShape(Rectangle())
-                    .onTapGesture { if !shown { revealed = position } }
+                    .onTapGesture { if !shown && prompt.exercise.kind == .card { revealed = position } }
                     .animation(reduced ? nil : .easeOut(duration:0.14),value:shown)
             }.id(position)
-            Button {
-                round.markAcquired(learning:words)
-                revealed = nil
-            } label: {
-                Label("Déjà acquis",systemImage:"checkmark.seal")
-                    .font(.footnote.weight(.medium)).foregroundStyle(palette.berry)
-                    .padding(.horizontal,16).frame(minHeight:44).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .accessibilityHint("Retirer cette carte des séances de tous les paquets")
-            if !shown {
-                StudyCommit(title:"Afficher la réponse") { revealed = position }
-            } else if round.free || round.retrying {
-                Text("Sans effet sur les révisions").font(.caption).foregroundStyle(palette.muted)
-                HStack(spacing:10) {
-                    practiceButton(round.retrying ? "À retravailler" : "À reprendre",grade:.again)
-                    practiceButton("Trouvé",grade:.good)
-                }.padding(14)
+            if prompt.exercise.kind == .card {
+                acquiredButton
+                if !shown {
+                    StudyCommit(title:"Afficher la réponse") { revealed = position }
+                } else if round.free || round.retrying {
+                    Text("Sans effet sur les révisions").font(.caption).foregroundStyle(palette.muted)
+                    HStack(spacing:10) {
+                        practiceButton(round.retrying ? "À retravailler" : "À reprendre",grade:.again)
+                        practiceButton("Trouvé",grade:.good)
+                    }.padding(14)
+                } else {
+                    HStack(spacing:6) {
+                        ForEach(Grade.allCases,id:\.self) { grade in
+                            rating(grade,position,now)
+                        }
+                    }.padding(.horizontal,13).padding(.bottom,12)
+                }
             } else {
-                HStack(spacing:6) {
-                    ForEach(Grade.allCases,id:\.self) { grade in
-                        rating(grade,position,now)
+                choices(prompt.exercise,shown:shown)
+                HStack {
+                    acquiredButton
+                    Spacer(minLength:0)
+                    if !shown {
+                        Button("Je ne sais pas") { reply(nil,to:prompt.exercise) }
+                            .font(.footnote.weight(.medium)).foregroundStyle(palette.muted)
+                            .padding(.horizontal,16).frame(minHeight:44)
+                    } else {
+                        Text(outcome(position,now)).font(.footnote).foregroundStyle(palette.muted).padding(.horizontal,16)
                     }
-                }.padding(.horizontal,13).padding(.bottom,12)
+                }
+                StudyCommit(title:"Continuer",enabled:shown) { settle(picked == position ? .good : .again) }
             }
         } else {
             Spacer()
@@ -492,6 +538,68 @@ struct WordCardsHome: View {
         }
     }
 
+    private var acquiredButton: some View {
+        Button {
+            round.markAcquired(learning:words)
+            prepare()
+        } label: {
+            Label("Déjà acquis",systemImage:"checkmark.seal")
+                .font(.footnote.weight(.medium)).foregroundStyle(palette.berry)
+                .padding(.horizontal,16).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityHint("Retirer cette carte des séances de tous les paquets")
+    }
+
+    // Une réponse choisie se note seule : « Correct » quand elle est bonne, « À revoir » sinon.
+    private func reply(_ choice:Position?,to exercise:WordExercise) {
+        guard revealed == nil else { return }
+        picked = choice
+        revealed = exercise.position
+        let answer = exercise.choices.first { $0.position == exercise.position }
+        AccessibilityNotification.Announcement(choice == exercise.position ? "Bonne réponse"
+            : "Réponse attendue : \(exercise.kind == .gap ? answer?.arabic ?? "" : answer?.french ?? "")").post()
+    }
+
+    private func outcome(_ position:Position,_ now:Date) -> String {
+        if round.free || round.retrying { return "Sans effet sur les révisions" }
+        let next = words.preview(position,picked == position ? .good : .again,now:now)
+        return "À revoir dans " + delay(next.timeIntervalSince(now))
+    }
+
+    private func choices(_ exercise:WordExercise,shown:Bool) -> some View {
+        let gap = exercise.kind == .gap
+        let columns = Array(repeating:GridItem(.flexible(),spacing:8),count:gap ? 2 : 1)
+        return LazyVGrid(columns:columns,spacing:8) {
+            ForEach(exercise.choices) { choice in choiceButton(choice,exercise,shown:shown) }
+        }
+        .padding(.horizontal,16)
+        .environment(\.layoutDirection,gap ? .rightToLeft : .leftToRight)
+        .animation(reduced ? nil : .easeOut(duration:0.14),value:shown)
+        .sensoryFeedback(trigger:revealed) { _,new -> SensoryFeedback? in
+            guard let new else { return nil }
+            return picked == new ? .success : .error
+        }
+    }
+
+    private func choiceButton(_ choice:WordExercise.Choice,_ exercise:WordExercise,shown:Bool) -> some View {
+        let gap = exercise.kind == .gap
+        let right = choice.position == exercise.position, wrong = !right && picked == choice.position
+        return AnswerTile(mark:!shown ? .open : right ? .right : wrong ? .wrong : .spare,palette:palette,height:gap ? 62 : 46) {
+            reply(choice.position,to:exercise)
+        } content: {
+            if gap {
+                VStack(spacing:0) {
+                    Text(choice.arabic).font(.custom(Typeface.hafs,fixedSize:27)).lineLimit(1).minimumScaleFactor(0.6)
+                    if shown && wrong { Text(choice.french).font(.caption).lineLimit(1).minimumScaleFactor(0.7) }
+                }.frame(maxWidth:.infinity)
+            } else {
+                Text(choice.french).font(.subheadline.weight(.medium)).lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading)
+                if shown && wrong { Text(choice.arabic).font(.custom(Typeface.hafs,fixedSize:21)).lineLimit(1) }
+            }
+        }
+    }
+
     private func resultRow(_ label:String,_ count:Int) -> some View {
         HStack {
             Text(label).font(.subheadline)
@@ -501,10 +609,7 @@ struct WordCardsHome: View {
     }
 
     private func practiceButton(_ label:String,grade:Grade) -> some View {
-        Button {
-            revealed = nil
-            round.answer(grade,learning:words)
-        } label: {
+        Button { settle(grade) } label: {
             Text(label).font(.subheadline.weight(.semibold))
                 .frame(maxWidth:.infinity,minHeight:48)
                 .foregroundStyle(grade == .again ? palette.berry : Color.white)
@@ -513,23 +618,22 @@ struct WordCardsHome: View {
         }.buttonStyle(.plain)
     }
 
-    private func contextLine(_ verse:Verse,_ i:Int) -> some View {
-        let start = max(0,i-5), end = min(verse.words.count,i+6)
-        let line = (start..<end).reduce(Text(start > 0 ? "… " : "")) { line,j in
-            line + Text(verse.words[j].arabic + " ").foregroundColor(j == i ? palette.berry : ink)
+    private func contextLine(_ verse:Verse,_ i:Int,missing:Bool = false) -> some View {
+        let part = WordExercise.window(verse.words.count,around:i)
+        let line = part.reduce(Text(part.lowerBound > 0 ? "… " : "")) { line,j in
+            let word = missing && j == i ? "ـــــــ" : verse.words[j].arabic
+            return line + Text(word + " ").foregroundColor(j == i ? palette.berry : ink)
         }
-        return (line + Text(end < verse.words.count ? "…" : ""))
+        return (line + Text(part.upperBound < verse.words.count ? "…" : ""))
             .font(.custom(Typeface.hafs,fixedSize:26)).lineSpacing(3).environment(\.layoutDirection,.rightToLeft)
             .fixedSize(horizontal:false,vertical:true)
+            .accessibilityLabel(part.map { missing && $0 == i ? "mot manquant" : verse.words[$0].arabic }.joined(separator:" "))
     }
 
     private func rating(_ grade:Grade,_ position:Position,_ now:Date) -> some View {
         let delayText = delay(words.preview(position,grade,now:now).timeIntervalSince(now))
-        let tone = [palette.berry,colors[1],colors[0],palette.night ? Color.mint : Color(uiColor:UIColor(rgb:0x156965))][grade.rawValue-1]
-        return Button {
-            revealed = nil
-            round.answer(grade,learning:words)
-        } label: {
+        let tone = [palette.berry,colors[1],colors[0],colors[3]][grade.rawValue-1]
+        return Button { settle(grade) } label: {
             VStack(spacing:4) {
                 Text(grade == .again ? "À revoir" : grade.label).font(.footnote.weight(.semibold))
                 Text(delayText).font(.caption.monospacedDigit())
@@ -567,7 +671,7 @@ private struct VocabularyOptions: View {
                         categoryRow(kind)
                     }
                 }.padding(.horizontal,14).lafzyaCard(palette,radius:16)
-                Text("Une catégorie décochée est mise en pause. Tes cartes et leurs dates de révision sont conservées.")
+                Text("Une catégorie décochée est mise en pause. Vos cartes et leurs dates de révision sont conservées.")
                     .font(.footnote).foregroundStyle(palette.muted)
                 VStack(alignment:.leading,spacing:8) {
                     Stepper(value:Binding(get:{ words.limit },set:{ words.limit = $0 }),in:1...30) {
@@ -575,6 +679,12 @@ private struct VocabularyOptions: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     Text("Limite commune à tous les paquets. Les révisions passent en premier.")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                }.padding(14).lafzyaCard(palette,radius:16)
+                VStack(alignment:.leading,spacing:8) {
+                    Toggle("Varier les exercices",isOn:Binding(get:{ words.varied },set:{ words.varied = $0 }))
+                        .font(.subheadline.weight(.semibold))
+                    Text("Après la première carte, un mot revient en alternance : son sens à choisir parmi quatre, le mot à retrouver dans son verset, puis la carte simple. Désactivé, vous gardez toujours la carte simple.")
                         .font(.footnote).foregroundStyle(palette.muted)
                 }.padding(14).lafzyaCard(palette,radius:16)
                 if !words.acquired.isEmpty {
@@ -663,7 +773,7 @@ private struct DeckBrowser:View {
     var body:some View {
         VStack(spacing:0) {
             if restoring {
-                Text("Réintègre un mot pour reprendre son apprentissage avec ses anciennes notes.")
+                Text("Réintégrez un mot pour reprendre son apprentissage avec ses anciennes notes.")
                     .font(.footnote).foregroundStyle(palette.muted).padding(.horizontal,16).padding(.vertical,10)
             } else {
                 HStack {
@@ -685,7 +795,7 @@ private struct DeckBrowser:View {
             let items = visible
             if items.isEmpty {
                 if loading { ProgressView().frame(maxHeight:.infinity) }
-                else { ContentUnavailableView("Aucune carte",systemImage:"rectangle.stack",description:Text("Essaie une autre catégorie ou un autre mot.")) }
+                else { ContentUnavailableView("Aucune carte",systemImage:"rectangle.stack",description:Text("Essayez une autre catégorie ou un autre mot.")) }
             } else {
                 List(items) { item in
                     HStack(spacing:12) {

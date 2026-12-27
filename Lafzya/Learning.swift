@@ -80,6 +80,7 @@ struct Timings: Decodable {
     var canUndo: Bool { previous != nil }
     var session: [Position] { (state.session ?? []).filter(available) }
     var limit: Int { didSet { defaults.set(limit,forKey:"words.limit") } }
+    var varied: Bool { didSet { defaults.set(varied,forKey:"words.varied") } }
     var allowance: Int { max(0,limit - (state.newDay == Self.day(Date()) ? state.newWords?.count ?? 0 : 0)) }
     private(set) var saveFailed = false
     var mode: MeaningMode { didSet { defaults.set(mode.rawValue, forKey: "reading.mode") } }
@@ -89,10 +90,9 @@ struct Timings: Decodable {
         self.defaults = defaults
         self.directory = directory
         limit = min(30,max(1,defaults.object(forKey:"words.limit") as? Int ?? 5))
-        file = defaults === UserDefaults.standard
-            ? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                            appropriateFor: nil, create: true))?.appendingPathComponent("learning.json") : nil
-        let bytes = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: "words.progress")
+        varied = defaults.object(forKey:"words.varied") as? Bool ?? true
+        file = Journal.words.file(for: defaults)
+        let bytes = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: Journal.words.rawValue)
         state = bytes.flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
         let root = directory.appendingPathComponent("learning.json")
         let data = try? JSONDecoder().decode(Index.self, from: Data(contentsOf: root))
@@ -115,11 +115,14 @@ struct Timings: Decodable {
         do {
             let data = try JSONEncoder().encode(state)
             if let file { try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen]) }
-            else { defaults.set(data, forKey: "words.progress") }
+            else { defaults.set(data, forKey: Journal.words.rawValue) }
             pendingWords = 0
             saveFailed = false
         } catch { saveFailed = true }
     }
+
+    // Le nombre de mots commencés dans un journal enregistré. Nil : il n’est pas lisible.
+    static func started(in bytes: Data) -> Int? { (try? JSONDecoder().decode(Store.self, from: bytes))?.cards.count }
 
     static func day(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year,.month,.day], from: date)
@@ -176,9 +179,9 @@ struct Timings: Decodable {
         }.map { .occurrence(state.seen[$0] ?? $0) }
     }
 
-    var due: [Position] {
-        let now = Date()
-        return state.cards.filter { $0.value.due <= now && available(position(for:$0.key)) }.sorted { $0.value.due < $1.value.due }
+    var due: [Position] { due(by: Date()) }
+    func due(by date: Date) -> [Position] {
+        state.cards.filter { $0.value.due <= date && available(position(for:$0.key)) }.sorted { $0.value.due < $1.value.due }
             .map { Position.occurrence(state.seen[$0.key] ?? $0.key) }
     }
     func encounter(_ positions: [Position]) {
@@ -525,6 +528,7 @@ struct Timings: Decodable {
         persist()
     }
     func nextDate(_ p: Position) -> Date? { state.cards[term(p)]?.due }
+    func answers(_ p: Position) -> Int { state.cards[term(p)]?.reps ?? 0 }
 
     func dailyWords(priority: [Position], fallback: [Position], now: Date = Date()) -> [Position] {
         let day = Self.day(now)
@@ -547,6 +551,8 @@ struct Timings: Decodable {
     }
 
     var confusions: [ForkMatch] { state.confusions }
+    // Ici, quatre mots identiques mènent ailleurs à un autre mot.
+    func forked(_ p: Position) -> Bool { index.forks[p.order] != nil }
     func alternatives(_ expected: Position) -> [Position] {
         (index.forks[expected.order] ?? []).map(Position.occurrence)
     }
@@ -586,6 +592,8 @@ struct WordRound {
         return index - size < retries.count ? retries[index - size] : nil
     }
     var progress: Int { retrying ? index - size : index }
+    // La place du mot dans la série, un cran plus loin à la deuxième chance : l’exercice n’est plus le même.
+    var turn: Int { current.flatMap(cards.firstIndex(of:)).map { $0 + (retrying ? 2 : 1) } ?? 0 }
     var total: Int { retrying ? retries.count : size }
     var firstTry: Int { min(index,size) - retries.count - skipped + skippedRetries }
     var secondTry: Int { recovered }

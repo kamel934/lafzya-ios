@@ -10,15 +10,6 @@ struct Chapter: Codable, Identifiable {
     let title: String
     let count: Int
     let basmala: Bool
-
-    func matches(_ query: String) -> Bool {
-        let term = query.filter { $0.isLetter || $0.isNumber }
-        if term.isEmpty { return true }
-        if let n = Int(term) { return n == id }
-        return [name, arabic, title].contains {
-            $0.filter { $0.isLetter }.localizedStandardContains(term)
-        }
-    }
 }
 
 struct Verse: Codable, Identifiable {
@@ -165,7 +156,8 @@ struct Corpus {
 
     // L’ordre du catalogue est indépendant du sens d’apprentissage.
     func chapterList(descending: Bool, query: String = "") -> [Chapter] {
-        let list = query.isEmpty ? chapters : chapters.filter { $0.matches(query) }
+        var list = query.isEmpty ? chapters : chapters.filter { $0.matches(query) }
+        if list.isEmpty { list = closeChapters(query) }
         return descending ? Array(list.reversed()) : list
     }
 

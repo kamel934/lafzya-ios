@@ -107,6 +107,8 @@ struct QuizView: View {
                     Divider().padding(.leading,72)
                     suggestion(.weak,"Passages à corriger")
                     Divider().padding(.leading,72)
+                    suggestion(.similar,"Même début, suite différente")
+                    Divider().padding(.leading,72)
                     suggestion(.random,"Mes \(reader.study.memorized.count) versets connus")
                 }.lafzyaCard(palette)
                 Text("Choisir un passage").font(.system(.title3,design:.serif).bold()).padding(.top,4)
@@ -143,7 +145,7 @@ struct QuizView: View {
                         ForEach(scores.indices,id:\.self) { i in Text(scores[i]).font(.subheadline).padding(.vertical,4) }
                     }
                 }
-                Text("Récite la suite du passage sans indice. Tes erreurs apparaîtront au bilan. La durée dépend du nombre de passages disponibles.")
+                Text("Récitez la suite du passage sans indice. Vos erreurs apparaîtront au bilan. La durée dépend du nombre de passages disponibles.")
                     .font(.footnote).foregroundStyle(palette.muted)
             }.padding(.horizontal,18).padding(.vertical,12)
         }.foregroundStyle(palette.accent)
@@ -211,7 +213,12 @@ struct QuizView: View {
     private func launch(_ source:QuizSource) {
         stored = (try? JSONEncoder().encode(config)) ?? Data()
         let list = config.questions(source,reader:reader)
-        guard !list.isEmpty else { note = "Aucun passage disponible ici. Sélectionne une sourate ou une autre plage."; return }
+        guard !list.isEmpty else {
+            // Les quatre défis partent des versets connus ou des erreurs, les autres choix d’une plage.
+            note = [.warm,.weak,.similar,.random].contains(source) ? "Aucun passage pour ce défi. Indiquez vos sourates connues dans Réglages, ou choisissez un passage plus bas."
+                : "Aucun passage disponible ici. Sélectionnez une sourate ou une autre plage."
+            return
+        }
         self.source = source
         begin(list)
     }
@@ -428,7 +435,7 @@ private struct QuizPreferences: View {
                 }
             }
             if draft.duration == .unlimited {
-                Text("Tu décides quand terminer. Le bilan apparaît à l’arrêt du test.")
+                Text("Vous décidez quand terminer. Le bilan apparaît à l’arrêt du test.")
                     .font(.subheadline).foregroundStyle(palette.muted)
             } else {
                 let timed = draft.duration == .time

@@ -268,6 +268,8 @@ struct ObservationPoint: Codable {
     private(set) var saveFailed = false
     var last: Report? { data.last }
     func logs(for chapter:Int) -> [ChapterLog] { data.chapters?[chapter] ?? [] }
+    var sessions: [Date] { Array(Set((data.chapters ?? [:]).values.joined().map(\.date))) }
+    static func reads(_ bytes: Data) -> Bool { (try? JSONDecoder().decode(Storage.self, from: bytes)) != nil }
     var cards: [Int:Card] { data.cards }
     func samples(_ p: Position) -> [ObservationPoint] { data.samples[p] ?? [] }
 
@@ -293,11 +295,8 @@ struct ObservationPoint: Codable {
 
     init(_ defaults: UserDefaults) {
         self.defaults = defaults
-        file = defaults === UserDefaults.standard
-            ? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                            appropriateFor: nil, create: true))?.appendingPathComponent("revisions.json")
-            : nil
-        let bytes = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: "study.reviews")
+        file = Journal.verses.file(for: defaults)
+        let bytes = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: Journal.verses.rawValue)
         data = bytes.flatMap { try? JSONDecoder().decode(Storage.self, from: $0) } ?? Storage()
     }
 
@@ -402,7 +401,7 @@ struct ObservationPoint: Codable {
         do {
             let encoded = try JSONEncoder().encode(data)
             if let file { try encoded.write(to: file, options: .atomic) }
-            else { defaults.set(encoded, forKey: "study.reviews") }
+            else { defaults.set(encoded, forKey: Journal.verses.rawValue) }
             saveFailed = false
         } catch { saveFailed = true }
     }
