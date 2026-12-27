@@ -2322,13 +2322,13 @@ do {
     #if canImport(CoreGraphics)
     // Les pages dessinées par iOS ont leurs lettres à la même place que celles de l’index.
     let drawn = PagePrints(folder)!, scale = 450 / Double(PagePrint.width)
-    let flat = Projection(m:[scale,0,scale / 2,0,scale,scale / 2,0,0,1])
+    let square = Projection(m:[scale,0,scale / 2,0,scale,scale / 2,0,0,1])
     for (sheet,paper) in prints {
-        let page = drawn.page(sheet)!, sight = PageSight(sheet:sheet,anchor:sheet,support:0,toPage:flat,toPhoto:flat.inverse!,marks:[])
+        let page = drawn.page(sheet)!, sight = PageSight(sheet:sheet,anchor:sheet,support:0,toPage:square,toPhoto:square.inverse!,marks:[])
         var same = 0
         for frame in paper.frames {
             guard let found = PageFinder.compare(frame,sight,page.ink,paper.ink) else { continue }
-            let gap: Spot = flat.apply(found.place) - Spot(Double(frame.midX),Double(frame.midY))
+            let gap: Spot = square.apply(found.place) - Spot(Double(frame.midX),Double(frame.midY))
             if found.agreement > 0.8 && gap.square < 4 { same += 1 }
         }
         precondition(page.words == paper.words && same > paper.frames.count * 9 / 10)
