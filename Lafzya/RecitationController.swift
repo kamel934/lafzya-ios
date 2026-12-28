@@ -67,6 +67,7 @@ final class RecitationController {
     private(set) var paused = false
     private(set) var deadline: Date?
     private var order = PassageOrder()
+    private var missed = MissedWords()
     private var arrived = false
     private(set) var finishedRange = false
     private(set) var startedAt = Date()
@@ -192,6 +193,7 @@ final class RecitationController {
     func resume(_ study: Study) {
         study.clearNotice()
         study.resetVoiceTiming()
+        missed.rest()
         paused = false
     }
 
@@ -207,6 +209,7 @@ final class RecitationController {
         let start = reader.position
         drill = guided
         order = PassageOrder()
+        missed = MissedWords()
         startedAt = Date()
         lastSignal = -.infinity
         finishedRange = false
@@ -280,6 +283,7 @@ final class RecitationController {
                     let next = remaining.removeFirst()
                     drill = next
                     order = PassageOrder()
+                    missed = MissedWords()
                     arrived = false
                     paused = false
                     state = .preparing
@@ -309,6 +313,7 @@ final class RecitationController {
                 consume(event, reader: reader, move: keepTail || !Task.isCancelled)
             }
             if !Task.isCancelled { errorMessage = failure } else { failure = nil }
+            if !translating { report(missed.finish(), reader) }
             capture = nil
             finishedRange = arrived
             if testing && reader.quiz.running {
@@ -464,26 +469,31 @@ final class RecitationController {
         func locate(_ word: WordRef) -> Position? { Self.locate(word, in: reader) }
         switch event {
         case .checker(let issue):
-            if paused && issue.state.rawValue != "resolved" && issue.state.rawValue != "uncertain" { return }
+            var state = issue.state.rawValue
+            if paused && state != "resolved" && state != "uncertain" { return }
             guard let p = locate(issue.location), drill?.contains(p) != false,
                   let kind = Slip.classify(issue.errorClass.rawValue,
                                            expected: issue.expected, heard: issue.observed) else { return }
-            if let locked = lastLocked, p.chapter != locked.chapter,
-               issue.state == .confirmed { return }
+            if state == "uncertain", !paused, kind == .wrong || !reader.study.peeked.contains(p),
+               HeardSlip.counts(kind, confidence: issue.confidence, at: p, last: lastLocked) { state = "confirmed" }
+            if let locked = lastLocked, p.chapter != locked.chapter, state == "confirmed" { return }
             let detail = (kind == .vowel || kind == .consonant) ? ReviewItem.difference(issue.expected, issue.observed) : nil
-            if kind == .skipped && issue.state == .confirmed &&
+            if kind == .skipped && state == "confirmed" &&
                 reader.study.sessionErrors.contains(where:{ $0.kind == .skipped && $0.position.key == p.key }) { return }
             let prior = reader.study.latest?.id
-            reader.study.check(id: issue.id, state: issue.state.rawValue, at: p, kind: kind, detail: detail)
-            if issue.state == .confirmed { signal(reader,after:prior) }
+            reader.study.check(id: issue.id, state: state, at: p, kind: kind, detail: detail)
+            if state == "confirmed" { signal(reader,after:prior) }
             let clipID = reader.study.eventID(issue.id)
-            if issue.state == .confirmed, reader.learning.keepAudio,
+            if state == "confirmed", reader.learning.keepAudio,
                reader.study.history.first?.id == clipID {
                 capture?.mark(clipID, ms: issue.timeMs)
-            } else if issue.state.rawValue == "resolved" || issue.state.rawValue == "uncertain" {
+            } else if state == "resolved" || state == "uncertain" {
                 capture?.retract(clipID)
             }
-            if reader.study.latest == nil { paused = false }
+            if reader.study.latest == nil {
+                if paused { missed.rest() }
+                paused = false
+            }
             else if prior != reader.study.latest?.id && reader.study.feedback == .pause && !reader.study.exam {
                 paused = true
             }
@@ -521,6 +531,8 @@ final class RecitationController {
             if next != reader.position { reader.select(next) }
             guard reader.position == next else { return }
             if lastLocked != next { clock.heard(at: ProcessInfo.processInfo.systemUptime) }
+            report(missed.hear(next, from: first, after: lastLocked, in: reader.reading), reader)
+            signal(reader,after:prior)
             lastLocked = next
             lastBook = reader.reading
             if let drill, let lower = first, lower.order < drill.first.order { first = drill.first }
@@ -528,8 +540,15 @@ final class RecitationController {
             reader.study.follow(next, spanStart: first, in: reader.reading, timeMs: point.timeMs)
             if reader.study.totals.completed > completed { reader.learning.markDay() }
             arrived = next == drill?.last && !paused
+            if arrived { report(missed.finish(), reader) }
             if state != .stopping { state = .following }
         default: break
+        }
+    }
+
+    private func report(_ words: [Position], _ reader: Reader) {
+        for p in reader.study.overlooked(words) where drill?.contains(p) != false {
+            reader.study.check(id: "gap-\(p.key)-\(p.index)", state: "confirmed", at: p, kind: .omitted)
         }
     }
 

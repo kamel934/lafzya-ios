@@ -727,6 +727,69 @@ do {
             precondition(expected.chapter == 103)
         } else { preconditionFailure("Saut de sourate") }
         precondition(order.inspect(last:asr.last,next:.first(104001),start:nil,book:asr) == .accept)
+        // Se tromper au milieu d’un verset : le moteur part ailleurs, puis reprend plus loin.
+        let cow = try corpus.read(2)
+        func at(_ v: Int, _ i: Int) -> Position { Position(chapter:2,verse:v,index:i) }
+        var missed = MissedWords()
+        precondition(missed.hear(at(6,4),from:at(6,0),after:nil,in:cow).isEmpty)
+        // 2:6, mots 6 à 8 remplacés. Rien n’est dit tant que la suite n’a pas confirmé.
+        precondition(missed.hear(at(6,8),from:at(6,8),after:at(6,4),in:cow).isEmpty)
+        precondition(missed.hear(at(6,9),from:at(6,8),after:at(6,8),in:cow) == [at(6,5),at(6,6),at(6,7)])
+        precondition(missed.hear(at(6,10),from:at(6,8),after:at(6,9),in:cow).isEmpty)
+        // La fenêtre du moteur contient les mots : ils ont été dits.
+        precondition(missed.hear(at(7,3),from:at(7,0),after:at(6,10),in:cow).isEmpty)
+        precondition(missed.hear(at(7,4),from:at(7,0),after:at(7,3),in:cow).isEmpty)
+        // Revenir aussitôt dire les mots oubliés les efface.
+        precondition(missed.hear(at(7,8),from:at(7,8),after:at(7,4),in:cow).isEmpty)
+        precondition(missed.hear(at(7,7),from:at(7,5),after:at(7,8),in:cow).isEmpty)
+        precondition(missed.hear(at(7,9),from:at(7,8),after:at(7,7),in:cow).isEmpty)
+        // Après une pause, les mots passés ne comptent pas.
+        missed.rest()
+        precondition(missed.hear(at(8,6),from:at(8,6),after:at(7,9),in:cow).isEmpty)
+        precondition(missed.hear(at(8,7),from:at(8,6),after:at(8,6),in:cow).isEmpty)
+        // La pause finie, un oubli compte de nouveau.
+        precondition(missed.hear(at(8,9),from:at(8,9),after:at(8,7),in:cow).isEmpty)
+        precondition(missed.hear(at(8,10),from:at(8,9),after:at(8,9),in:cow) == [at(8,8)])
+        // La fenêtre du moteur recouvre souvent les mots d’avant.
+        var loose = MissedWords()
+        precondition(loose.hear(at(6,7),from:at(6,2),after:at(6,4),in:cow).isEmpty)
+        precondition(loose.hear(at(6,8),from:at(6,2),after:at(6,7),in:cow).isEmpty)
+        // Un recul ne confirme rien : la récitation n’a pas encore continué.
+        precondition(loose.hear(at(7,4),from:at(7,4),after:at(7,1),in:cow).isEmpty)
+        precondition(loose.hear(at(7,0),from:at(7,0),after:at(7,4),in:cow).isEmpty)
+        precondition(loose.hear(at(7,5),from:at(7,1),after:at(7,0),in:cow).isEmpty)
+        // Un oubli juste avant le dernier mot récité compte aussi.
+        var tail = MissedWords()
+        precondition(tail.finish().isEmpty)
+        precondition(tail.hear(at(6,10),from:at(6,10),after:at(6,7),in:cow).isEmpty)
+        precondition(tail.finish() == [at(6,8),at(6,9)] && tail.finish().isEmpty)
+        // Passer à la sourate suivante, plus courte, rend les mots en attente.
+        let imran = try corpus.read(3)
+        var turn = MissedWords()
+        precondition(turn.hear(at(286,8),from:at(286,8),after:at(286,5),in:cow).isEmpty)
+        precondition(turn.hear(Position(chapter:3,verse:1,index:0),from:nil,after:at(286,8),in:imran) == [at(286,6),at(286,7)])
+        precondition(turn.finish().isEmpty)
+        // Revenir à une sourate d’avant ne confirme rien.
+        var back = MissedWords()
+        precondition(back.hear(Position(chapter:3,verse:2,index:4),from:nil,after:Position(chapter:3,verse:2,index:1),in:imran).isEmpty)
+        precondition(back.hear(at(6,0),from:nil,after:Position(chapter:3,verse:2,index:4),in:cow).isEmpty && back.finish().isEmpty)
+        // Un saut trop long n’accuse personne.
+        precondition(missed.hear(at(20,0),from:at(20,0),after:at(8,7),in:cow).isEmpty)
+        precondition(missed.hear(at(20,1),from:at(20,0),after:at(20,0),in:cow).isEmpty)
+        precondition(HeardSlip.counts(.wrong,confidence:0.9,at:at(6,5),last:at(6,4)))
+        precondition(HeardSlip.counts(.omitted,confidence:0.55,at:at(7,0),last:at(6,4)))
+        precondition(!HeardSlip.counts(.wrong,confidence:0.5,at:at(6,5),last:at(6,4)))
+        precondition(!HeardSlip.counts(.added,confidence:0.9,at:at(6,5),last:at(6,4)))
+        precondition(!HeardSlip.counts(.vowel,confidence:0.9,at:at(6,5),last:at(6,4)))
+        precondition(!HeardSlip.counts(.wrong,confidence:0.9,at:at(8,0),last:at(6,4)))
+        precondition(!HeardSlip.counts(.wrong,confidence:0.9,at:at(6,5),last:nil))
+        precondition(!HeardSlip.counts(.wrong,confidence:0.9,at:at(6,5),last:Position(chapter:3,verse:6,index:0)))
+        // Un passage sauté en plein verset ne rougit pas les mots déjà récités.
+        var part = ErrorMarks([ReviewItem(id:"part",position:at(6,5),kind:.skipped,date:Date(),manual:false)])
+        precondition(part.ink(at:at(6,4)) == nil && part.ink(at:at(6,5)) == .current && part.ink(at:at(6,10)) == .current && part.ink(at:at(7,5)) == nil)
+        part.insert(ReviewItem(id:"tot",position:at(6,2),kind:.skipped,date:Date(),manual:false),recent:true)
+        part.insert(ReviewItem(id:"tard",position:at(6,8),kind:.skipped,date:Date(),manual:false),recent:true)
+        precondition(part.ink(at:at(6,2)) == .current && part.ink(at:at(6,1)) == nil)
         let study = book.study
         study.checks = true
         study.feedback = .visual
@@ -744,6 +807,18 @@ do {
         precondition(study.errorMarks(show:false).ink(at:next) == nil)
         study.finishSession()
         precondition(study.errorMarks(show:true).ink(at:otherWord) == nil)
+        // Laissés de côté : ni un mot déjà dit, ni un mot dévoilé, ni un mot déjà en rouge.
+        study.mask(true,at:next)
+        study.begin(at:next,temporary:true)
+        study.follow(next,spanStart:next,in:asr)
+        study.reveal(.word,in:asr)
+        let shown = Position(chapter:103,verse:3,index:next.index+1), wrong = Position(chapter:103,verse:3,index:next.index+2)
+        let left = Position(chapter:103,verse:3,index:next.index+3)
+        study.check(id:"wrong",state:"confirmed",at:wrong,kind:.wrong)
+        precondition(study.peeked.contains(shown))
+        precondition(study.overlooked([next,shown,wrong,left]) == [left])
+        study.finishSession()
+        study.mask(false,at:next)
         study.begin(at:last)
         study.check(id:"red",state:"confirmed",at:last,kind:.wrong)
         study.follow(last,spanStart:last,in:asr)
@@ -953,6 +1028,51 @@ do {
     }
 }
 print("OK — As-Sa’di français hors connexion, décodage DEFLATE, bornes et données invalides.")
+
+do {
+    let json = #"{"french":{"71":[[10,13,17,[[0,3],[4,9,14,17],[4,9,14,17],[0,17]]]]}}"#
+    let index = try JSONDecoder().decode(VerseIndex.self,from:Data(json.utf8))
+    let item = Commentary(first:10,last:13,text:"Un. Deux. É🙂 fin.",introduction:nil)
+    precondition(item.text.utf16.count == 18)
+    // Une seule lettre de différence : le texte reste entier.
+    precondition(index.extract(item,of:TafsirRequest(chapter:71,verse:10,edition:.french)) == nil)
+    let exact = Commentary(first:10,last:13,text:"Un. Deux. É🙂 fin",introduction:nil)
+    func own(_ v: Int, _ edition: TafsirEdition = .french) -> Commentary.Extract? {
+        index.extract(exact,of:TafsirRequest(chapter:71,verse:v,edition:edition))
+    }
+    precondition(own(10) == .init(first:10,last:10,text:"Un."))
+    precondition(own(11) == .init(first:11,last:12,text:"Deux.\n\nfin") && own(12) == own(11))
+    precondition(own(13) == nil && own(14) == nil && own(10,.saadiFrench) == nil)
+    // Une position tombée au milieu d’un caractère ne coupe rien.
+    let broken = try JSONDecoder().decode(VerseIndex.self,from:Data(#"{"french":{"71":[[10,13,17,[[0,12],[4,9],[4,9],[0,17]]]]}}"#.utf8))
+    precondition(broken.extract(exact,of:TafsirRequest(chapter:71,verse:10,edition:.french)) == nil)
+}
+print("OK — extrait du tafsir : positions, texte modifié et passage entier.")
+
+for (edition, folder) in [(TafsirEdition.french,"TafsirFR"),(.saadiFrench,"SaadiFR")] {
+    let directory = URL(fileURLWithPath:"Lafzya/Corpus/\(folder)",isDirectory:true)
+    guard FileManager.default.fileExists(atPath:directory.path) else { continue }
+    let index = try JSONDecoder().decode(VerseIndex.self,from:Data(contentsOf:URL(fileURLWithPath:"Lafzya/Corpus/tafsir-versets.json")))
+    var alone = 0, grouped = 0
+    for chapter in corpus.chapters {
+        let rows = index.editions[edition.rawValue]?[String(chapter.id)] ?? []
+        for row in rows {
+            let item = try TafsirRequest(chapter:chapter.id,verse:row.first,edition:edition).bundled(in:directory)!
+            precondition(item.first == row.first && item.last == row.last && item.text.utf16.count == row.size, "\(chapter.id):\(row.first)")
+            for v in row.first...row.last {
+                grouped += 1
+                guard let own = index.extract(item,of:TafsirRequest(chapter:chapter.id,verse:v,edition:edition)) else {
+                    precondition(row.spans[v-row.first] == [0,row.size]); continue
+                }
+                precondition((own.first...own.last).contains(v) && own.first >= row.first && own.last <= row.last)
+                for part in own.text.components(separatedBy:"\n\n") { precondition(item.text.contains(part)) }
+                if own.first == own.last { alone += 1 }
+            }
+        }
+    }
+    precondition(alone * 5 > grouped * 2)
+    print("OK — \(edition.title) : \(alone) versets sur \(grouped) ont leur propre explication dans un groupe.")
+}
 
 for (edition, folder) in [(TafsirEdition.french,"TafsirFR"),(.saadiFrench,"SaadiFR")] {
     let directory = URL(fileURLWithPath:"Lafzya/Corpus/\(folder)",isDirectory:true)

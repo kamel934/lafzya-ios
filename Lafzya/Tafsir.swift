@@ -20,7 +20,60 @@ struct Commentary {
     let first, last: Int
     let text: String
     let introduction: String?
-    var range: String { first == last ? "Verset \(first)" : "Versets \(first) à \(last)" }
+    // Ce qui explique le verset demandé, quand le commentaire porte sur un groupe de versets.
+    var own: Extract?
+    var range: String { Self.range(first,last) }
+
+    struct Extract: Equatable {
+        // Les versets voisins que l’auteur explique avec les mêmes phrases.
+        let first, last: Int
+        let text: String
+        var range: String { Commentary.range(first,last) }
+    }
+    static func range(_ a: Int, _ b: Int) -> String { a == b ? "Verset \(a)" : "Versets \(a) à \(b)" }
+}
+
+// Où l’auteur parle de chaque verset : des positions dans le texte, préparées par Outils/tafsir_versets.py.
+struct VerseIndex: Decodable {
+    struct Passage: Decodable {
+        let first, last, size: Int
+        let spans: [[Int]]
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            first = try row.decode(Int.self)
+            last = try row.decode(Int.self)
+            size = try row.decode(Int.self)
+            spans = try row.decode([[Int]].self)
+        }
+    }
+    let editions: [String:[String:[Passage]]]
+    init(from decoder: Decoder) throws {
+        editions = try decoder.singleValueContainer().decode([String:[String:[Passage]]].self)
+    }
+
+    static let shared: VerseIndex? = Bundle.main.url(forResource:"tafsir-versets",withExtension:"json",subdirectory:"Corpus")
+        .flatMap { try? Data(contentsOf:$0) }.flatMap { try? JSONDecoder().decode(VerseIndex.self,from:$0) }
+
+    // Un texte qui a changé depuis la préparation garde sa forme entière : rien n’est attribué au hasard.
+    func extract(_ item: Commentary, of request: TafsirRequest) -> Commentary.Extract? {
+        guard item.first < item.last, (item.first...item.last).contains(request.verse),
+              let row = editions[request.edition.rawValue]?[String(request.chapter)]?.first(where: { $0.first == item.first && $0.last == item.last }),
+              row.size == item.text.utf16.count, row.spans.count == item.last - item.first + 1 else { return nil }
+        let at = request.verse - item.first, spans = row.spans[at]
+        guard spans != [0,row.size] else { return nil }
+        let units = item.text.utf16
+        var parts: [String] = []
+        for i in stride(from:0,to:spans.count - 1,by:2) {
+            guard spans[i] >= 0, spans[i] < spans[i+1], spans[i+1] <= row.size,
+                  let part = String(units[units.index(units.startIndex,offsetBy:spans[i])..<units.index(units.startIndex,offsetBy:spans[i+1])]) else { return nil }
+            parts.append(part)
+        }
+        guard !parts.isEmpty else { return nil }
+        var low = at, high = at
+        while low > 0, row.spans[low-1] == spans { low -= 1 }
+        while high + 1 < row.spans.count, row.spans[high+1] == spans { high += 1 }
+        return Commentary.Extract(first:item.first + low,last:item.first + high,text:parts.joined(separator:"\n\n"))
+    }
 }
 
 struct TafsirRequest: Hashable {
@@ -213,6 +266,12 @@ struct TafsirRequest: Hashable {
     }
 
     func load() async throws -> Commentary {
+        var item = try await whole()
+        item.own = VerseIndex.shared?.extract(item,of:self)
+        return item
+    }
+
+    private func whole() async throws -> Commentary {
         if let local = try bundled(in:localDirectory) { return local }
         if edition == .saadiFrench { return try await kutub() }
         return try await online()

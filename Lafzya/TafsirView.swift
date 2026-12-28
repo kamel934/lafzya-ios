@@ -56,6 +56,7 @@ private struct CommentaryBody: View {
     @State private var content: Commentary?
     @State private var failed = false
     @State private var attempt = 0
+    @State private var entire = false
 
     var body: some View {
         ScrollView {
@@ -80,7 +81,7 @@ private struct CommentaryBody: View {
                 }
                 if let content {
                     VStack(alignment:.leading,spacing:4) {
-                        Text("Tafsir · \(content.range)").font(.system(.headline,design:.serif))
+                        Text("Tafsir · \(entire ? content.range : content.own?.range ?? content.range)").font(.system(.headline,design:.serif))
                         if request.edition == .saadiFrench {
                             Text("Kutub · Traduction initiale par IA, à vérifier").font(.caption).foregroundStyle(palette.muted)
                         } else if request.edition.isArabic {
@@ -88,12 +89,24 @@ private struct CommentaryBody: View {
                         }
                     }
                     let arabic = request.edition.isArabic
-                    Text(verbatim:content.text)
+                    let whole = entire || content.own == nil
+                    Text(verbatim:whole ? content.text : content.own?.text ?? content.text)
                         .font(arabic ? .system(.title3) : .system(.callout,design:.serif))
                         .lineSpacing(arabic ? 7 : 3)
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .environment(\.layoutDirection,arabic ? .rightToLeft : .leftToRight)
                         .textSelection(.enabled)
+                    if content.own != nil {
+                        Button { entire.toggle() } label: {
+                            HStack(spacing:8) {
+                                Text(entire ? "Revenir au verset \(request.verse)" : "Lire tout le passage")
+                                Spacer(minLength:0)
+                                if !entire { Text(content.range).foregroundStyle(palette.muted) }
+                                Image(systemName:entire ? "chevron.up" : "chevron.down").font(.caption.bold()).foregroundStyle(palette.muted)
+                            }.font(.subheadline.weight(.medium)).padding(.horizontal,12).frame(minHeight:46)
+                                .background(palette.panel,in:RoundedRectangle(cornerRadius:16)).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                     if let introduction = content.introduction {
                         Divider()
                         DisclosureGroup("Introduction à la sourate") {

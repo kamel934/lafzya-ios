@@ -261,7 +261,7 @@ enum Reveal { case word, verse }
         for issue in issues {
             let p = issue.position
             if issue.kind == .skipped {
-                var i = 0
+                var i = p.index
                 while true {
                     let word = Position(chapter:p.chapter,verse:p.verse,index:i)
                     guard atlas.page(of:word) != nil else { break }
@@ -655,6 +655,15 @@ enum Reveal { case word, verse }
         saveHistory()
     }
 
+    // Parmi des mots laissés de côté, ceux à signaler. Un mot déjà dit ou déjà en rouge n’est pas
+    // compté une seconde fois, un mot dévoilé reste en brun.
+    func overlooked(_ words: [Position]) -> [Position] {
+        let errors = sessionErrors.map { ErrorMarks([$0]) }
+        return words.filter { p in
+            p.verse > 0 && !spoken.contains(p) && !peeked.contains(p) && !errors.contains { $0.missed(at: p) }
+        }
+    }
+
     func remove(_ id: String) {
         if attempt.errors.removeValue(forKey: id) == nil,
            let item = history.first(where: { $0.id == id }) { reviews.remove(item) }
@@ -677,13 +686,16 @@ struct ErrorMarks: Equatable {
     enum Ink { case current, previous, peeked }
     var peeked = Set<Position>()
     var red = Set<Position>(), yellow = Set<Position>()
-    var skippedRed = Set<Int>(), skippedYellow = Set<Int>()
+    // Le premier mot sauté de chaque verset : ce qui précède a été récité.
+    var skippedRed: [Int:Int] = [:], skippedYellow: [Int:Int] = [:]
     func ink(at p: Position) -> Ink? {
-        if red.contains(p) || skippedRed.contains(p.key) { return .current }
+        if red.contains(p) || skippedRed[p.key].map({ p.index >= $0 }) == true { return .current }
         if peeked.contains(p) { return .peeked }
-        if yellow.contains(p) || skippedYellow.contains(p.key) { return .previous }
+        if yellow.contains(p) || skippedYellow[p.key].map({ p.index >= $0 }) == true { return .previous }
         return nil
     }
+
+    init(_ recent: [ReviewItem] = []) { recent.forEach { insert($0, recent: true) } }
 
     // Un mot dévoilé garde le repère de la voix, un mot manqué garde sa seule couleur.
     func missed(at p: Position) -> Bool {
@@ -693,8 +705,9 @@ struct ErrorMarks: Equatable {
 
     mutating func insert(_ item: ReviewItem, recent: Bool) {
         if item.kind == .skipped || item.kind == .foreign {
-            if recent { skippedRed.insert(item.position.key) }
-            else { skippedYellow.insert(item.position.key) }
+            let p = item.position
+            if recent { skippedRed[p.key] = min(p.index, skippedRed[p.key] ?? p.index) }
+            else { skippedYellow[p.key] = min(p.index, skippedYellow[p.key] ?? p.index) }
         } else if recent { red.insert(item.position) }
         else { yellow.insert(item.position) }
     }

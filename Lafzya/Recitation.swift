@@ -133,6 +133,58 @@ private extension Position {
     }
 }
 
+// Le moteur classe « incertaine » une erreur entendue au milieu d’un verset dès que la suite ne
+// l’aide plus à trancher. Bien entendue et là où l’on récite, elle compte.
+enum HeardSlip {
+    static let floor = 0.55
+    static func counts(_ kind: Slip, confidence: Double, at p: Position, last: Position?) -> Bool {
+        guard kind == .wrong || kind == .omitted || kind == .skipped, confidence >= floor, let last else { return false }
+        return p.chapter == last.chapter && abs(p.verse - last.verse) <= 1
+    }
+}
+
+// Les mots laissés derrière la voix sans avoir été dits. Quand on récite autre chose au milieu
+// d’un verset, le moteur perd sa place puis reprend plus loin sans rien signaler.
+struct MissedWords {
+    static let limit = 30
+    private var gap: [Position] = []
+    private var edge: Position?
+    private var resting = false
+
+    // Pendant une pause, la voix n’est plus suivie : rien n’est manqué.
+    mutating func rest() { gap = []; edge = nil; resting = true }
+
+    // Arrivé au bout, plus rien ne viendra confirmer.
+    mutating func finish() -> [Position] {
+        defer { gap = []; edge = nil }
+        return gap
+    }
+
+    // Rend les mots manqués une fois que la récitation a continué après eux.
+    mutating func hear(_ next: Position, from start: Position?, after last: Position?, in book: Reading) -> [Position] {
+        guard next != last, book.contains(next) else { return [] }
+        let end = book.distance(next)
+        let first = start.flatMap { book.contains($0) ? min(book.distance($0), end) : nil } ?? end
+        var missed: [Position] = []
+        // La récitation est passée à une autre sourate : ces mots n’ont plus de place dans celle-ci.
+        if let old = edge, !book.contains(old) {
+            if next.order > old.order { missed = gap }
+            gap = []
+        }
+        gap.removeAll { (first...end).contains(book.distance($0)) }
+        if let edge, !gap.isEmpty, end > book.distance(edge) { missed = gap; gap = [] }
+        if gap.isEmpty { edge = nil }
+        defer { resting = false }
+        guard !resting, let last, book.contains(last) else { return missed }
+        let from = book.distance(last) + 1
+        if from < first, first - from <= Self.limit {
+            gap = (from..<first).map { book.position(at: $0) }
+            edge = next
+        }
+        return missed
+    }
+}
+
 // Ne jamais avancer le lecteur sur une hypothèse isolée éloignée du passage.
 struct PassageOrder {
     enum Decision: Equatable {
